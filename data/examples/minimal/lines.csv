@@ -1,0 +1,2 @@
+system_id,revision,id,from_bus,to_bus,length_km,r_ohm_per_km,x_ohm_per_km,max_current_ka
+DEMO-NET,R1,L1,B1,B2,1,0.2,0.4,0.4

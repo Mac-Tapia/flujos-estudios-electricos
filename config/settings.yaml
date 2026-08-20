@@ -1,0 +1,89 @@
+# Default project settings (non-secret). Local overrides: config/local.yaml (gitignored).
+
+project:
+  name: "MV Distribution Network"
+  powerfactory_user: "Lenovo Legion"
+
+powerfactory:
+  # Filled by scripts/detect_powerfactory.py → config/detected_paths.json
+  path: null
+  python_version: null
+  show_gui: false
+
+# Normativa activa: ver config/norms.yaml (COES PR-08 / PR-20 + IEEE/IEC)
+norms:
+  file: norms.yaml
+  active_profile: peru_coes_pr08
+
+studies:
+  - load_flow
+  - short_circuit
+  - reliability
+  - stability
+  - protection_coordination
+  - network_planning_optimization
+  - substation_siting
+  - load_transfer
+
+reliability:
+  compositions:
+    enable_n1: true
+    enable_n2: true
+    max_n2: 200
+    max_elements: 80
+  state_enumeration:
+    enabled: true
+    k_max: 2
+    min_state_prob: 1.0e-8
+  monte_carlo:
+    enabled: false  # opt-in; alternativa a state_enumeration para sistemas grandes (k_max>2 intratable)
+    min_years: 100
+    max_years: 2000
+    check_every: 50
+    cv_threshold: 0.05  # criterio de convergencia beta<5%
+    seed: null
+
+stability:
+  rms_sim: true
+  voltage_stability:
+    enabled: true
+    d_lambda: 0.05
+    max_lambda: 3.0
+    u_collapse_pu: 0.70
+    safety_factor: 0.80
+    qv_buses_top_n: 10
+
+substation_siting:
+  k: 3
+  min_points_with_gps: 5
+  csv_fallback: templates/digsilent_data/load_points_siting.csv
+  reserve_factor: 1.25
+  max_iter: 50
+  bandwidth_deg: 0.02
+  pso_refine: false  # opt-in; refina las semillas de Lloyd (Bosisio et al. 2022, #77)
+  pso_particles: 20
+  pso_iters: 40
+  pso_seed: null
+
+load_transfer:
+  try_native_commands: true
+  ring_check: true
+  max_pairs: 20
+  max_section_candidates: 15
+  max_open_couplers: 40
+  require_radial_final: true
+
+connection_assessment:
+  lead_time_years: 0
+  note: "Nueva carga CSV → PF → estudios → clasificación de proyectos PIDE (distribución); PIT vía investment_plans para transmisión"
+
+export:
+  excel: true
+  csv: true
+  json: true
+  kml: true
+  output_dir: outputs
+
+logging:
+  level: INFO
+  dir: outputs/logs

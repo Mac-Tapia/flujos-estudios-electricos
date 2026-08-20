@@ -1,0 +1,95 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+.env/
+
+# Packaging / build
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+pip-wheel-metadata/
+
+# Test / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+.dmypy.json
+dmypy.json
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Project outputs (keep folder structure via .gitkeep)
+outputs/excel/*
+!outputs/excel/.gitkeep
+outputs/csv/*
+!outputs/csv/.gitkeep
+outputs/json/*
+!outputs/json/.gitkeep
+outputs/logs/*
+!outputs/logs/.gitkeep
+outputs/geo/*
+!outputs/geo/.gitkeep
+outputs/jobs/
+
+# Data (large / local; keep structure)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# Web build and deployment staging
+web/.site-stage/
+web/site-deploy.tar.gz
+
+# Local config overrides (auto-detected PowerFactory paths)
+config/local.yaml
+config/local.json
+config/detected_paths.json
+
+# Logs
+*.log
+logs/
+
+# OS / misc
+*.tmp
+*.bak
+*.xlsx~
+~$*.xlsx

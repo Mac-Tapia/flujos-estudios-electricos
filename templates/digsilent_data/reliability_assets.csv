@@ -1,0 +1,4 @@
+pf_name,pf_class,failure_rate,mttr_h,outage_duration_h,unavailability,write_target,notes
+L-220-CHI-MOQ,ElmLne,0.12,8,,,element,Ejemplo — reemplazar por loc_name real SEIN
+TR-SE-A-T1,ElmTr2,0.05,24,,,element,Ejemplo transformador 2D
+L-138-NORTE,ElmLne,0.2,,12,,type,Ejemplo escribiendo en TypLne vía typ_id

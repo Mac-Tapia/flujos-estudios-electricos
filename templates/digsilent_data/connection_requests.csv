@@ -1,0 +1,4 @@
+name,p_mw,load_factor,bus,year,q_mvar,feeder,notes
+LOD-NUEVA-COMERCIAL-01,1.50,0.85,BARRA-EJEMPLO-13.8,2026,,Alim-A,Ejemplo — reemplazar bus por ElmTerm real
+LOD-NUEVA-INDUSTRIAL-02,3.20,0.90,BARRA-EJEMPLO-22.9,2027,1.20,Alim-B,Potencia nominal × factor de carga
+LOD-NUEVA-RESIDENCIAL-03,0.80,0.70,BARRA-EJEMPLO-13.8,2028,,,Sin Q: se estima cosφ≈0.9

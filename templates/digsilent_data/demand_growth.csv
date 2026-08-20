@@ -1,0 +1,3 @@
+year,scenario,growth_factor,p_scale,q_scale,apply_to,notes
+2026,AvMax,1.03,,,all,+3% global (aprox; no crea Operation Scenario)
+2030,AvMax,1.15,,,LOD-IQUITOS,Solo cargas cuyo nombre contiene LOD-IQUITOS

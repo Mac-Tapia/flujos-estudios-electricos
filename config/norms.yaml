@@ -1,0 +1,239 @@
+# Criterios normativos para operacion y planificacion electrica.
+#
+# El perfil peruano separa deliberadamente los estados operativos del PR-08.
+# Una contingencia N-1 ordinaria NO usa los limites de situacion excepcional.
+# Fuentes: COES PR-08 (Res. OSINERGMIN 018-2026-OS/CD), COES PR-20 y
+# Reglamento de Transmision (DS 027-2007-EM).
+
+schema_version: 2
+active_profile: peru_coes_pr08
+
+profiles:
+  peru_coes_pr08:
+    label: "COES PR-08 Seguridad Operativa de Corto Plazo del SEIN"
+    references:
+      - "COES PR-08 Criterios de Seguridad Operativa de Corto Plazo (Res. OSINERGMIN 018-2026-OS/CD)"
+      - "COES PR-20 Ingreso, Modificacion y Retiro de Instalaciones en el SEIN"
+      - "Reglamento de Transmision DS 027-2007-EM"
+    operating_states:
+      normal:
+        label: "Operacion normal"
+        normative: true
+        frequency_hz:
+          min: 59.64
+          max: 60.36
+        voltage_pu:
+          # Respecto a la tension de operacion de la barra (Vop).
+          default:
+            min: 0.93
+            max: 1.07
+        loading_pct:
+          line_max: 100.0
+          transformer_max: 100.0
+
+      contingency_n1:
+        label: "Contingencia simple N-1"
+        normative: true
+        frequency_hz:
+          min: 59.64
+          max: 60.36
+        voltage_pu:
+          # Fallback para niveles no cubiertos explicitamente por las bandas.
+          default:
+            min: 0.90
+            max: 1.075
+          by_nominal_kv:
+            - name: "mayor_200_hasta_500_kv"
+              min_kv: 200.0
+              min_inclusive: false
+              max_kv: 500.0
+              max_inclusive: true
+              min: 0.90
+              max: 1.075
+            - name: "mayor_100_hasta_200_kv"
+              min_kv: 100.0
+              min_inclusive: false
+              max_kv: 200.0
+              max_inclusive: true
+              min: 0.90
+              max: 1.10
+        loading_pct:
+          # PR-08: sobrecarga maxima ordinaria de 20% para equipos STTN/STTR.
+          line_max: 120.0
+          transformer_max: 120.0
+
+      dynamic_contingency:
+        label: "Contingencia con evaluacion dinamica"
+        normative: true
+        frequency_hz:
+          min: 59.2
+          max: 61.0
+        voltage_pu:
+          default:
+            min: 0.90
+            max: 1.075
+          by_nominal_kv:
+            - name: "mayor_200_hasta_500_kv"
+              min_kv: 200.0
+              min_inclusive: false
+              max_kv: 500.0
+              max_inclusive: true
+              min: 0.90
+              max: 1.075
+            - name: "mayor_100_hasta_200_kv"
+              min_kv: 100.0
+              min_inclusive: false
+              max_kv: 200.0
+              max_inclusive: true
+              min: 0.90
+              max: 1.10
+        loading_pct:
+          line_max: 120.0
+          transformer_max: 120.0
+        dynamic_voltage:
+          threshold_pu: 0.80
+          max_duration_below_s: 1.0
+          note: "La tension no debe permanecer por debajo de 0.80 pu por mas de 1 s"
+
+      alert:
+        label: "Estado de alerta"
+        normative: true
+        frequency_hz:
+          min: 59.2
+          max: 61.0
+        voltage_pu:
+          default:
+            min: 0.90
+            max: 1.075
+          by_nominal_kv:
+            - name: "mayor_200_hasta_500_kv"
+              min_kv: 200.0
+              min_inclusive: false
+              max_kv: 500.0
+              max_inclusive: true
+              min: 0.90
+              max: 1.075
+            - name: "mayor_100_hasta_200_kv"
+              min_kv: 100.0
+              min_inclusive: false
+              max_kv: 200.0
+              max_inclusive: true
+              min: 0.90
+              max: 1.10
+        loading_pct:
+          line_max: 120.0
+          transformer_max: 120.0
+
+      exceptional:
+        label: "Situacion excepcional"
+        normative: true
+        frequency_hz:
+          min: 59.2
+          max: 61.0
+        voltage_pu:
+          default:
+            min: 0.90
+            max: 1.075
+          by_nominal_kv:
+            - name: "mayor_200_hasta_500_kv"
+              min_kv: 200.0
+              min_inclusive: false
+              max_kv: 500.0
+              max_inclusive: true
+              min: 0.90
+              max: 1.075
+            - name: "mayor_100_hasta_200_kv"
+              min_kv: 100.0
+              min_inclusive: false
+              max_kv: 200.0
+              max_inclusive: true
+              min: 0.90
+              max: 1.10
+        loading_pct:
+          # Estos limites solo corresponden a la situacion excepcional.
+          line_max: 135.0
+          transformer_max: 105.0
+        dynamic_voltage:
+          threshold_pu: 0.85
+          max_duration_below_s: 0.70
+          post_event_min_pu: 0.90
+          note: "Criterio excepcional: 0.85 pu/700 ms y recuperacion posterior >= 0.90 pu"
+
+      planning_screen:
+        label: "Cribado preventivo de planificacion"
+        normative: false
+        frequency_hz:
+          min: 59.64
+          max: 60.36
+        voltage_pu:
+          default:
+            min: 0.93
+            max: 1.07
+        loading_pct:
+          line_max: 80.0
+          transformer_max: 80.0
+        note: "Umbral preventivo; no representa por si solo incumplimiento del PR-08"
+
+    short_circuit:
+      ikss_min_ka: 0.0
+      note: "Validacion detallada en EO/EPO segun PR-20; no inventar un limite Ikss"
+
+  ieee_iec_planning:
+    label: "IEEE/IEC planning criteria"
+    references:
+      - "IEEE / utility planning practice: 0.95-1.05 pu en red intacta"
+      - "IEC 60038 tensiones nominales (contexto de Unom)"
+    operating_states:
+      normal:
+        label: "Intact system"
+        normative: false
+        frequency_hz:
+          min: 59.5
+          max: 60.5
+        voltage_pu:
+          default:
+            min: 0.95
+            max: 1.05
+        loading_pct:
+          line_max: 100.0
+          transformer_max: 100.0
+      contingency_n1:
+        label: "Generic N-1 planning screen"
+        normative: false
+        frequency_hz:
+          min: 59.5
+          max: 60.5
+        voltage_pu:
+          default:
+            min: 0.92
+            max: 1.05
+        loading_pct:
+          line_max: 100.0
+          transformer_max: 100.0
+      planning_screen:
+        label: "Preventive planning screen"
+        normative: false
+        frequency_hz:
+          min: 59.5
+          max: 60.5
+        voltage_pu:
+          default:
+            min: 0.95
+            max: 1.05
+        loading_pct:
+          line_max: 80.0
+          transformer_max: 80.0
+
+# Umbral de colapso de tension (estudios PV/QV - Kundur/Taylor).
+voltage_stability:
+  u_collapse_pu: 0.70
+  safety_factor: 0.80
+  note: "Punto de colapso aproximado; cantidad permisible = P_base + safety x margen"
+
+geography:
+  kml_export: true
+  open_google_earth_web: true
+  default_map_center:
+    lat: -12.0464
+    lon: -77.0428
+    note: "Lima (fallback si el modelo PowerFactory no trae GPS)"

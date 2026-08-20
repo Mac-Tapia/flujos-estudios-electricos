@@ -1,0 +1,3 @@
+system_id,revision,id,nominal_kv,is_slack
+DEMO-NET,R1,B1,20,true
+DEMO-NET,R1,B2,20,false

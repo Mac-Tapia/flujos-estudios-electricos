@@ -1,0 +1,4 @@
+pf_name,customers,weight,priority,notes
+LOD-IQUITOS-01,1250,,1,Ejemplo — reemplazar por ElmLod real
+LOD-MINA-SUR,,80,2,Peso relativo si no hay número de clientes
+Carga SE Norte,500,,1,loc_name tal cual en el modelo

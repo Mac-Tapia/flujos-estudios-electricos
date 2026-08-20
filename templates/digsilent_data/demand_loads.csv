@@ -1,0 +1,3 @@
+pf_name,p_mw,q_mvar,scale,growth_factor,year,scenario,notes
+LOD-IQUITOS-01,12.5,3.1,,,2025,DIAGNOSTICO,Ejemplo P/Q setpoint
+LOD-MINA-SUR,4.0,1.0,1.08,,2030,AvMax,Escala +8% sobre base
