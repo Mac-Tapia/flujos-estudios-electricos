@@ -366,20 +366,62 @@ def results_summary(job_id: str) -> dict[str, Any]:
 @app.get("/jobs/{job_id}/network.geojson")
 def network_geojson(job_id: str) -> dict[str, Any]:
     job_dir = _job_dir(job_id)
+    cache_path = job_dir / "network_routed.geojson"
+    if cache_path.is_file():
+        return json.loads(cache_path.read_text(encoding="utf-8"))
     dgs_files = list((job_dir / "inputs").glob("*.dgs"))
     result_path = job_dir / "study_result.json"
     if len(dgs_files) != 1 or not result_path.is_file():
         raise HTTPException(status_code=404, detail="Plano DGS aún no disponible")
     from flujos.ingestion.consolidator import _read_dgs_ascii
     from flujos.ingestion.dgs_network_builder import build_dgs_geojson
+    from flujos.norms import load_norms
 
     result = json.loads(result_path.read_text(encoding="utf-8"))
     pandapower = result.get("solvers", {}).get("pandapower", {})
     buses = {str(item["bus_id"]): item for item in pandapower.get("buses", [])}
     lines = {str(item["line_id"]): item for item in pandapower.get("lines", [])}
-    return build_dgs_geojson(
-        _read_dgs_ascii(dgs_files[0]), bus_results=buses, line_results=lines
+    profile = load_norms()
+    criteria = profile.criteria("normal")
+    geojson = build_dgs_geojson(
+        _read_dgs_ascii(dgs_files[0]),
+        bus_results=buses,
+        line_results=lines,
+        normative={
+            "profile": profile.key,
+            "operational_state": "normal",
+            "voltage_min_pu": criteria.voltage_default.min,
+            "voltage_max_pu": criteria.voltage_default.max,
+            "loading_max_percent": criteria.loading_line_max,
+            "normative": criteria.normative,
+            "references": profile.references,
+        },
     )
+    try:
+        from flujos.geo.street_routing import route_geojson_on_streets
+
+        geojson = route_geojson_on_streets(
+            geojson, graph_cache=job_dir / "osm_street_graph.graphml"
+        )
+    except Exception as exc:
+        geojson["routing"] = {
+            "source": "OpenStreetMap",
+            "status": "unavailable",
+            "error": str(exc),
+            "note": "Se conservan coordenadas DGS originales; no se inventaron rutas.",
+        }
+    geojson["normative"] = {
+        "profile": profile.key,
+        "label": profile.label,
+        "operational_state": "normal",
+        "voltage_min_pu": criteria.voltage_default.min,
+        "voltage_max_pu": criteria.voltage_default.max,
+        "loading_max_percent": criteria.loading_line_max,
+        "normative": criteria.normative,
+        "references": profile.references,
+    }
+    cache_path.write_text(json.dumps(geojson, ensure_ascii=False), encoding="utf-8")
+    return geojson
 
 
 @app.get("/jobs/{job_id}/artifacts/{filename}")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 
@@ -88,4 +89,134 @@ def route_lines_on_graph(
         "errors": errors,
         "weight": weight,
         "crs": "EPSG:4326",
+    }
+
+
+def route_geojson_on_streets(
+    geojson: Mapping[str, Any], *, graph_cache: str | Path, max_snap_distance_m: float = 50.0
+) -> dict[str, Any]:
+    """Ajusta líneas DGS a vías OSM y conserva conectores a postes reales."""
+    try:
+        import networkx as nx
+        import osmnx as ox
+        from shapely.geometry import box
+    except ImportError as exc:
+        raise RuntimeError("Instale el extra GIS para rutear sobre vías OSM") from exc
+    features = [dict(item) for item in geojson.get("features", [])]
+    points = {
+        str(item.get("properties", {}).get("id")): item["geometry"]["coordinates"]
+        for item in features
+        if item.get("geometry", {}).get("type") == "Point"
+    }
+    if not points:
+        return {"type": "FeatureCollection", "features": features}
+    longitudes = [float(value[0]) for value in points.values()]
+    latitudes = [float(value[1]) for value in points.values()]
+    cache = Path(graph_cache)
+    if cache.is_file():
+        graph = ox.load_graphml(cache)
+    else:
+        padding = 0.002
+        polygon = box(
+            min(longitudes) - padding,
+            min(latitudes) - padding,
+            max(longitudes) + padding,
+            max(latitudes) + padding,
+        )
+        graph = ox.graph.graph_from_polygon(
+            polygon, network_type="all", simplify=True, retain_all=True
+        )
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        ox.save_graphml(graph, cache)
+    identifiers = list(points)
+    nearest, distances = ox.distance.nearest_nodes(
+        graph,
+        X=[float(points[key][0]) for key in identifiers],
+        Y=[float(points[key][1]) for key in identifiers],
+        return_dist=True,
+    )
+    snapped = dict(zip(identifiers, nearest, strict=True))
+    snap_distance = dict(zip(identifiers, distances, strict=True))
+    undirected = ox.convert.to_undirected(graph)
+    routed, failed, preserved = 0, 0, 0
+    for feature in features:
+        geometry, properties = feature.get("geometry", {}), feature.get("properties", {})
+        if geometry.get("type") != "LineString" or properties.get("element_type") != "line":
+            continue
+        if properties.get("geometry_source") == "DGS_GPScoords_MATRIX":
+            preserved += 1
+            continue
+        from_bus, to_bus = str(properties.get("from_bus") or ""), str(
+            properties.get("to_bus") or ""
+        )
+        if from_bus not in snapped or to_bus not in snapped:
+            properties["routing_status"] = "missing_georeferenced_endpoint"
+            failed += 1
+            continue
+        if (
+            float(snap_distance[from_bus]) > max_snap_distance_m
+            or float(snap_distance[to_bus]) > max_snap_distance_m
+        ):
+            properties["routing_status"] = "no_nearby_osm_route"
+            properties["from_snap_distance_m"] = round(float(snap_distance[from_bus]), 2)
+            properties["to_snap_distance_m"] = round(float(snap_distance[to_bus]), 2)
+            failed += 1
+            continue
+        try:
+            path = nx.shortest_path(
+                undirected, snapped[from_bus], snapped[to_bus], weight="length"
+            )
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            properties["routing_status"] = "no_osm_route"
+            failed += 1
+            continue
+        road_coordinates: list[list[float]] = []
+        if len(path) == 1:
+            node = undirected.nodes[path[0]]
+            road_coordinates = [[float(node["x"]), float(node["y"])]]
+        else:
+            for left, right in zip(path, path[1:]):
+                candidates = undirected.get_edge_data(left, right) or {}
+                edge = min(candidates.values(), key=lambda item: float(item.get("length", 0)))
+                edge_geometry = edge.get("geometry")
+                if edge_geometry is None:
+                    segment = [
+                        [float(undirected.nodes[left]["x"]), float(undirected.nodes[left]["y"])],
+                        [float(undirected.nodes[right]["x"]), float(undirected.nodes[right]["y"])],
+                    ]
+                else:
+                    segment = [[float(x), float(y)] for x, y in edge_geometry.coords]
+                left_coordinate = [
+                    float(undirected.nodes[left]["x"]),
+                    float(undirected.nodes[left]["y"]),
+                ]
+                if segment[-1] == left_coordinate:
+                    segment.reverse()
+                road_coordinates.extend(segment[1:] if road_coordinates else segment)
+        original_start = [float(value) for value in points[from_bus]]
+        original_end = [float(value) for value in points[to_bus]]
+        geometry["coordinates"] = [original_start, *road_coordinates, original_end]
+        properties.update(
+            {
+                "routing_status": "routed_on_osm"
+                if len(path) > 1
+                else "connected_to_same_osm_node",
+                "routing_source": "OpenStreetMap",
+                "from_snap_distance_m": round(float(snap_distance[from_bus]), 2),
+                "to_snap_distance_m": round(float(snap_distance[to_bus]), 2),
+            }
+        )
+        routed += 1
+    return {
+        "type": "FeatureCollection",
+        "features": features,
+        "routing": {
+            "source": "OpenStreetMap",
+            "network_type": "all",
+            "routed_lines": routed,
+            "unrouted_lines": failed,
+            "preserved_dgs_routes": preserved,
+            "max_snap_distance_m": max_snap_distance_m,
+            "rule": "electrical endpoint -> nearest OSM node -> shortest road path -> endpoint",
+        },
     }

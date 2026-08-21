@@ -188,6 +188,7 @@ def build_dgs_geojson(
     *,
     bus_results: Mapping[str, Mapping[str, Any]] | None = None,
     line_results: Mapping[str, Mapping[str, Any]] | None = None,
+    normative: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Construye el plano georreferenciado DGS sin alterar sus coordenadas."""
     terms = {str(row["FID"]): row for row in tables.get("ElmTerm") or [] if row.get("FID")}
@@ -224,11 +225,33 @@ def build_dgs_geojson(
         ):
             continue
         coordinates.setdefault(representative[identifier], (longitude, latitude))
+    matrix_values: dict[str, dict[int, dict[int, float]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
+    for item in tables.get("Matrix") or []:
+        try:
+            matrix_values[str(item["FID"])][int(item["MatRow"])][
+                int(item["MatColumn"])
+            ] = _number(item.get("Val"))
+        except (KeyError, TypeError, ValueError):
+            continue
 
     features: list[dict[str, Any]] = []
+    voltage_min = float((normative or {}).get("voltage_min_pu", 0.95))
+    voltage_max = float((normative or {}).get("voltage_max_pu", 1.05))
+    loading_max = float((normative or {}).get("loading_max_percent", 100.0))
     for identifier, (longitude, latitude) in coordinates.items():
         source = terms.get(identifier, {})
         result = (bus_results or {}).get(identifier, {})
+        voltage = result.get("voltage_pu")
+        if not isinstance(voltage, (int, float)) or not math.isfinite(float(voltage)):
+            compliance = "no_result"
+        elif float(voltage) < voltage_min or float(voltage) > voltage_max:
+            compliance = "violation"
+        elif float(voltage) < voltage_min + 0.01 or float(voltage) > voltage_max - 0.01:
+            compliance = "preventive"
+        else:
+            compliance = "compliant"
         features.append(
             {
                 "type": "Feature",
@@ -238,8 +261,13 @@ def build_dgs_geojson(
                     "name": source.get("loc_name") or identifier,
                     "element_type": "bus",
                     "nominal_kv": _number(source.get("uknom"), 0),
-                    "voltage_pu": result.get("voltage_pu"),
+                    "voltage_pu": voltage,
                     "angle_deg": result.get("angle_deg"),
+                    "compliance_status": compliance,
+                    "norm_voltage_min_pu": voltage_min,
+                    "norm_voltage_max_pu": voltage_max,
+                    "norm_profile": (normative or {}).get("profile"),
+                    "operational_state": (normative or {}).get("operational_state", "normal"),
                 },
             }
         )
@@ -256,21 +284,62 @@ def build_dgs_geojson(
             if len(connected) != 2:
                 continue
             result = (line_results or {}).get(identifier, {})
+            loading = result.get("loading_percent")
+            if not isinstance(loading, (int, float)) or not math.isfinite(float(loading)):
+                compliance = "no_result"
+            elif float(loading) > loading_max:
+                compliance = "violation"
+            elif float(loading) > 0.8 * loading_max:
+                compliance = "preventive"
+            else:
+                compliance = "compliant"
+            route_coordinates = [
+                list(coordinates[connected[0]]),
+                list(coordinates[connected[1]]),
+            ]
+            geometry_source = "electrical_endpoints"
+            matrix_id = str(row.get("GPScoords:MATRIX") or "")
+            matrix_route = [
+                [columns[1], columns[0]]
+                for _, columns in sorted(matrix_values.get(matrix_id, {}).items())
+                if 0 in columns and 1 in columns
+            ]
+            if class_name == "ElmLne" and len(matrix_route) >= 2:
+                start, end = route_coordinates
+                direct = (matrix_route[0][0] - start[0]) ** 2 + (
+                    matrix_route[0][1] - start[1]
+                ) ** 2
+                reverse = (matrix_route[-1][0] - start[0]) ** 2 + (
+                    matrix_route[-1][1] - start[1]
+                ) ** 2
+                if reverse < direct:
+                    matrix_route.reverse()
+                route_coordinates = [start, *matrix_route, end]
+                geometry_source = "DGS_GPScoords_MATRIX"
             features.append(
                 {
                     "type": "Feature",
                     "geometry": {
                         "type": "LineString",
-                        "coordinates": [
-                            list(coordinates[connected[0]]),
-                            list(coordinates[connected[1]]),
-                        ],
+                        "coordinates": route_coordinates,
                     },
                     "properties": {
                         "id": identifier,
                         "name": row.get("loc_name") or identifier,
                         "element_type": element_type,
-                        "loading_percent": result.get("loading_percent"),
+                        "from_bus": connected[0],
+                        "to_bus": connected[1],
+                        "loading_percent": loading,
+                        "compliance_status": compliance,
+                        "norm_loading_max_percent": loading_max,
+                        "norm_profile": (normative or {}).get("profile"),
+                        "operational_state": (normative or {}).get(
+                            "operational_state", "normal"
+                        ),
+                        "geometry_source": geometry_source,
+                        "routing_status": "dgs_georeferenced_route"
+                        if geometry_source == "DGS_GPScoords_MATRIX"
+                        else "pending_route",
                     },
                 }
             )

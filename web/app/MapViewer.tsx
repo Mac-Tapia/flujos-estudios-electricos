@@ -3,6 +3,18 @@
 import type { GeoJsonObject } from "geojson";
 import { useEffect, useRef } from "react";
 
+type ExtendedGeoJson = GeoJsonObject & {
+  normative?: { profile?: string; label?: string; voltage_min_pu?: number; voltage_max_pu?: number; loading_max_percent?: number };
+  routing?: { routed_lines?: number; unrouted_lines?: number; preserved_dgs_routes?: number; source?: string; status?: string };
+};
+
+function complianceColor(status: unknown) {
+  if (status === "violation") return "#d32f2f";
+  if (status === "preventive") return "#f39c12";
+  if (status === "compliant") return "#2e7d32";
+  return "#6b7280";
+}
+
 function escapeXml(value: unknown) {
   return String(value ?? "").replace(/[<>&'"]/g, (character) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[character] || character);
 }
@@ -49,21 +61,20 @@ export function MapViewer({ data }: { data: GeoJsonObject | null }) {
       if (disposed || !container.current) return;
       const map = L.map(container.current).setView([-3.75, -73.25], 11);
       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 19 }).addTo(map);
+      L.control.scale({ metric: true, imperial: false, position: "bottomleft" }).addTo(map);
       const layer = L.geoJSON(data, {
         style: (feature) => {
           const properties = feature?.properties || {};
-          const loading = Number(properties.loading_percent);
           const type = String(properties.element_type || "");
-          return { color: type === "transformer" ? "#8e44ad" : loading > 100 ? "#d32f2f" : loading > 80 ? "#f39c12" : "#2878b5", weight: type === "transformer" ? 5 : 3, opacity: 0.85 };
+          return { color: type === "transformer" && properties.compliance_status === "no_result" ? "#8e44ad" : complianceColor(properties.compliance_status), weight: type === "transformer" ? 5 : 3, opacity: 0.9 };
         },
         pointToLayer: (feature, latlng) => {
-          const voltage = Number(feature.properties?.voltage_pu);
-          const color = Number.isFinite(voltage) && (voltage < 0.95 || voltage > 1.05) ? "#d32f2f" : "#2e7d32";
+          const color = complianceColor(feature.properties?.compliance_status);
           return L.circleMarker(latlng, { radius: 5, color: "#12231f", weight: 1, fillColor: color, fillOpacity: 0.9 });
         },
         onEachFeature: (feature, featureLayer) => {
           const properties = feature.properties || {};
-          const rows = [properties.name || properties.id, properties.element_type ? `Tipo: ${properties.element_type}` : "", Number.isFinite(Number(properties.voltage_pu)) ? `Tensión: ${Number(properties.voltage_pu).toFixed(4)} pu` : "", Number.isFinite(Number(properties.loading_percent)) ? `Carga: ${Number(properties.loading_percent).toFixed(2)} %` : "", Number.isFinite(Number(properties.nominal_kv)) ? `Nominal: ${Number(properties.nominal_kv).toFixed(2)} kV` : ""].filter(Boolean);
+          const rows = [properties.name || properties.id, properties.element_type ? `Tipo: ${properties.element_type}` : "", Number.isFinite(Number(properties.voltage_pu)) ? `Tensión ejecutada: ${Number(properties.voltage_pu).toFixed(4)} pu` : "", Number.isFinite(Number(properties.norm_voltage_min_pu)) ? `Límite: ${Number(properties.norm_voltage_min_pu).toFixed(3)}–${Number(properties.norm_voltage_max_pu).toFixed(3)} pu` : "", Number.isFinite(Number(properties.loading_percent)) ? `Cargabilidad ejecutada: ${Number(properties.loading_percent).toFixed(2)} %` : "", Number.isFinite(Number(properties.norm_loading_max_percent)) ? `Límite térmico: ${Number(properties.norm_loading_max_percent).toFixed(1)} %` : "", properties.compliance_status ? `Evaluación: ${properties.compliance_status}` : "", properties.routing_status ? `Ruta: ${properties.routing_status}` : "", properties.geometry_source ? `Geometría: ${properties.geometry_source}` : "", properties.norm_profile ? `Norma: ${properties.norm_profile}` : ""].filter(Boolean);
           featureLayer.bindPopup(rows.map(escapeXml).join("<br>"));
         },
       }).addTo(map);
@@ -74,5 +85,6 @@ export function MapViewer({ data }: { data: GeoJsonObject | null }) {
     return () => { disposed = true; destroy(); };
   }, [data]);
   if (!data) return <section className="map-empty"><strong>Vista geográfica</strong><span>Cargue un GeoJSON para visualizar el modelo eléctrico.</span></section>;
-  return <section className="map-panel"><div className="map-actions"><div><strong>Modelo eléctrico georreferenciado</strong><span>Verde: tensión normal · rojo: desviación/sobrecarga · naranja: carga elevada · morado: transformador</span></div><div className="map-downloads"><button type="button" onClick={() => downloadGeoJson(data)}>Descargar GeoJSON</button><button type="button" onClick={() => downloadKml(data)}>Exportar KML</button></div></div><div ref={container} className="map-canvas" /></section>;
+  const metadata = data as ExtendedGeoJson;
+  return <section className="map-panel"><div className="map-actions"><div><strong>Plano eléctrico georreferenciado a escala</strong><span>🟢 Conforme · 🟠 Preventivo · 🔴 Incumplimiento · ⚪ Sin resultado · perfil {metadata.normative?.profile || "configurado"}</span><span>Rutas DGS preservadas: {metadata.routing?.preserved_dgs_routes ?? 0} · rutas OSM: {metadata.routing?.routed_lines ?? 0} · sin ruta: {metadata.routing?.unrouted_lines ?? 0}</span></div><div className="map-downloads"><button type="button" onClick={() => downloadGeoJson(data)}>Descargar GeoJSON</button><button type="button" onClick={() => downloadKml(data)}>Exportar KML</button></div></div><div ref={container} className="map-canvas" /></section>;
 }

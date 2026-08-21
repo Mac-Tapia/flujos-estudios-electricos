@@ -25,3 +25,38 @@ def test_dgs_geojson_uses_real_coordinates_and_excludes_zero_origin() -> None:
     line = next(item for item in features if item["properties"]["id"] == "L1")
     assert line["geometry"]["coordinates"] == [[-73.25, -3.75], [-73.24, -3.76]]
     assert line["properties"]["loading_percent"] == 81.5
+
+
+def test_dgs_geojson_preserves_exported_route_and_normative_status() -> None:
+    tables = {
+        "ElmTerm": [
+            {"FID": "B1", "GPSlat": "51", "GPSlon": "9", "uknom": "10"},
+            {"FID": "B2", "GPSlat": "51,01", "GPSlon": "9,02", "uknom": "10"},
+        ],
+        "StaCubic": [
+            {"obj_id": "L1", "fold_id": "B1"},
+            {"obj_id": "L1", "fold_id": "B2"},
+        ],
+        "ElmLne": [{"FID": "L1", "GPScoords:MATRIX": "M1"}],
+        "Matrix": [
+            {"FID": "M1", "MatRow": "0", "MatColumn": "0", "Val": "51,001"},
+            {"FID": "M1", "MatRow": "0", "MatColumn": "1", "Val": "9,002"},
+            {"FID": "M1", "MatRow": "1", "MatColumn": "0", "Val": "51,008"},
+            {"FID": "M1", "MatRow": "1", "MatColumn": "1", "Val": "9,018"},
+        ],
+    }
+    geojson = build_dgs_geojson(
+        tables,
+        line_results={"L1": {"loading_percent": 105.0}},
+        normative={
+            "profile": "peru_coes_pr08",
+            "voltage_min_pu": 0.93,
+            "voltage_max_pu": 1.07,
+            "loading_max_percent": 100.0,
+        },
+    )
+    line = next(item for item in geojson["features"] if item["properties"]["id"] == "L1")
+    assert len(line["geometry"]["coordinates"]) == 4
+    assert line["properties"]["geometry_source"] == "DGS_GPScoords_MATRIX"
+    assert line["properties"]["routing_status"] == "dgs_georeferenced_route"
+    assert line["properties"]["compliance_status"] == "violation"
