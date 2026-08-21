@@ -20,6 +20,11 @@ _COMMAND_SCRIPTS = {
     "consolidate": "consolidate_inputs.py",
     "open-run": "run_open_pipeline.py",
     "auto": "run_automatic_pipeline.py",
+    "pide": "run_pide_planning.py",
+    "pide-data": "validate_pide_data.py",
+    "pide-powerfactory": "run_pide_powerfactory.py",
+    "pide-review": "review_pide.py",
+    "pide-real": "run_pide_real_workflow.py",
 }
 
 
@@ -36,6 +41,15 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("consolidate", help="Calificar y unificar archivos de entrada")
     sub.add_parser("open-run", help="Ejecutar pandapower + GridLAB-D sin PowerFactory")
     sub.add_parser("auto", help="Ejecutar todo: descubrir, consolidar, simular y validar")
+    sub.add_parser(
+        "pide",
+        help="Planeamiento de distribución a 20 años y PIDE de 4 años",
+        add_help=False,
+    )
+    sub.add_parser("pide-data", help="Validar o crear formatos de datos reales PIDE", add_help=False)
+    sub.add_parser("pide-powerfactory", help="Ejecutar Study Cases PIDE en PowerFactory", add_help=False)
+    sub.add_parser("pide-review", help="Preparar revisión y adjuntar firma profesional", add_help=False)
+    sub.add_parser("pide-real", help="Ejecutar datos reales, PowerFactory, PIDE y revisión", add_help=False)
     sub.add_parser(
         "decide",
         help="Capa de decisión sobre JSON exportado (sin PowerFactory)",
@@ -67,6 +81,7 @@ def main(argv: list[str] | None = None) -> None:
     print("  python scripts/detect_powerfactory.py")
     print("  python scripts/run_all_studies.py")
     print("  python scripts/run_decision_layer.py --input outputs/json/....json")
+    print("  flujos pide entrada.json --output-dir outputs/pide")
 
 
 if __name__ == "__main__":

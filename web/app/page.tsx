@@ -17,6 +17,24 @@ type UploadResult = {
   error?: string;
 };
 
+type SolverSummary = {
+  converged: boolean;
+  bus_count: number;
+  line_count: number;
+  min_voltage_pu: number | null;
+  max_voltage_pu: number | null;
+  max_loading_percent: number | null;
+  lowest_voltage_buses: Array<{ bus_id: string; voltage_pu: number; angle_deg: number }>;
+  highest_loaded_lines: Array<{ line_id: string; loading_percent: number }>;
+};
+
+type TechnicalSummary = {
+  network: { name: string; revision?: string; counts: Record<string, number> };
+  solvers: Record<string, SolverSummary>;
+  validation: { ok: boolean; status: string; issue_count: number; approval_allowed: boolean; note?: string };
+  production_ready: boolean;
+};
+
 const STUDIES = [
   ["power_flow", "Flujo de potencia", true],
   ["pinn_screening", "Evaluación PINN/GNN (preparación de datos)", true],
@@ -24,7 +42,7 @@ const STUDIES = [
   ["voltage_stability", "Estabilidad de tensión (pendiente)", false],
   ["reliability", "Confiabilidad (pendiente)", false],
   ["protection", "Protecciones (pendiente)", false],
-  ["network_planning", "Planificación de red (pendiente)", false],
+  ["pide", "Planeamiento 20 años y PIDE", true],
 ] as const;
 
 function ResultCard({ result }: { result: UploadResult }) {
@@ -59,6 +77,21 @@ export default function Home() {
   const [result, setResult] = useState<UploadResult | null>(null);
   const [mapData, setMapData] = useState<GeoJsonObject | null>(null);
   const [modelView, setModelView] = useState<"map" | "sld">("sld");
+  const [technical, setTechnical] = useState<TechnicalSummary | null>(null);
+  const [resultsError, setResultsError] = useState("");
+
+  useEffect(() => {
+    const batchId = window.localStorage.getItem("flujos:lastBatchId");
+    if (!batchId) return;
+    void fetch(`http://127.0.0.1:8765/jobs/${batchId}`)
+      .then((response) => response.ok ? response.json() as Promise<UploadResult> : null)
+      .then((payload) => { if (payload) setResult(payload); })
+      .catch(() => window.localStorage.removeItem("flujos:lastBatchId"));
+  }, []);
+
+  useEffect(() => {
+    if (result?.batchId) window.localStorage.setItem("flujos:lastBatchId", result.batchId);
+  }, [result?.batchId]);
 
   useEffect(() => {
     if (!result?.batchId || ["completed", "completed_with_warnings", "failed"].includes(result.status || "")) return;
@@ -72,6 +105,17 @@ export default function Home() {
       } catch { /* el siguiente sondeo reintenta mientras el trabajador arranca */ }
     }, 1000);
     return () => window.clearInterval(timer);
+  }, [result?.batchId, result?.status]);
+
+  useEffect(() => {
+    if (!result?.batchId || !["completed", "completed_with_warnings"].includes(result.status || "")) return;
+    void fetch(`http://127.0.0.1:8765/jobs/${result.batchId}/results-summary`)
+      .then((response) => {
+        if (!response.ok) throw new Error("No se pudo cargar el resumen técnico");
+        return response.json() as Promise<TechnicalSummary>;
+      })
+      .then((payload) => { setTechnical(payload); setResultsError(""); })
+      .catch((error: unknown) => setResultsError(error instanceof Error ? error.message : "Error al cargar resultados"));
   }, [result?.batchId, result?.status]);
 
   function toggleStudy(study: string) {
@@ -158,11 +202,23 @@ export default function Home() {
         {result && <ResultCard result={result} />}
       </section>
       <section className="pipeline" aria-label="Flujo de procesamiento"><div><b>01</b><strong>Lote</strong><span>Archivos + estudios</span></div><div><b>02</b><strong>Modelo único</strong><span>Identidad y topología</span></div><div><b>03</b><strong>Solvers</strong><span>pandapower · GridLAB-D</span></div><div><b>04</b><strong>Resultado</strong><span>Validación · PINN/GNN</span></div></section>
+      {technical && <section className="technical-results">
+        <div className="results-heading"><div><p className="eyebrow">RESULTADOS TÉCNICOS</p><h2>{technical.network.name}</h2></div><span className={technical.validation.ok ? "validated" : "warning"}>{technical.validation.ok ? "Validación conforme" : "Con diferencias de validación"}</span></div>
+        <div className="network-counts">{Object.entries(technical.network.counts || {}).map(([name, value]) => <article key={name}><b>{value}</b><span>{name.replaceAll("_", " ")}</span></article>)}</div>
+        <div className="solver-grid">{Object.entries(technical.solvers).map(([name, solver]) => <article key={name}>
+          <header><h3>{name}</h3><span>{solver.converged ? "Convergente" : "No convergente"}</span></header>
+          <dl><div><dt>Tensión mínima</dt><dd>{solver.min_voltage_pu?.toFixed(4) ?? "—"} pu</dd></div><div><dt>Tensión máxima</dt><dd>{solver.max_voltage_pu?.toFixed(4) ?? "—"} pu</dd></div><div><dt>Cargabilidad máxima</dt><dd>{solver.max_loading_percent?.toFixed(2) ?? "—"} %</dd></div></dl>
+          {solver.lowest_voltage_buses.length > 0 && <div className="result-table"><strong>Barras con menor tensión</strong><table><thead><tr><th>Barra</th><th>V (pu)</th><th>Ángulo</th></tr></thead><tbody>{solver.lowest_voltage_buses.slice(0, 5).map((bus) => <tr key={bus.bus_id}><td>{bus.bus_id}</td><td>{bus.voltage_pu.toFixed(4)}</td><td>{bus.angle_deg.toFixed(2)}°</td></tr>)}</tbody></table></div>}
+          {solver.highest_loaded_lines.length > 0 && <div className="result-table"><strong>Líneas más cargadas</strong><table><thead><tr><th>Línea</th><th>Carga</th></tr></thead><tbody>{solver.highest_loaded_lines.slice(0, 5).map((line) => <tr key={line.line_id}><td>{line.line_id}</td><td>{line.loading_percent.toFixed(2)} %</td></tr>)}</tbody></table></div>}
+        </article>)}</div>
+        <p className="validation-note"><b>{technical.validation.issue_count}</b> diferencias fuera de tolerancia. {technical.validation.note}</p>
+      </section>}
+      {resultsError && <p className="results-error">{resultsError}</p>}
       <section className="view-switch" aria-label="Vista del modelo">
         <button type="button" className={modelView === "sld" ? "active" : ""} onClick={() => setModelView("sld")}>Diagrama unifilar</button>
         <button type="button" className={modelView === "map" ? "active" : ""} onClick={() => setModelView("map")}>Mapa geográfico</button>
       </section>
-      {modelView === "map" || !mapData ? <MapViewer data={mapData} /> : <SingleLineDiagram data={mapData} />}
+      {modelView === "map" ? <MapViewer data={mapData} /> : mapData ? <SingleLineDiagram data={mapData} /> : <section className="map-empty"><strong>Diagrama no disponible</strong><span>El DGS no contiene geometría GeoJSON. Los resultados eléctricos se muestran en las tablas superiores.</span></section>}
     </main>
   );
 }

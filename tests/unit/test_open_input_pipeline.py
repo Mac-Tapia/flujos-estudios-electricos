@@ -10,6 +10,7 @@ from flujos.ingestion import (
     consolidate_inputs,
     network_to_pinn_inputs,
 )
+from flujos.ingestion.consolidator import _read_dgs_ascii
 from flujos.open_pipeline import run_open_pipeline
 
 
@@ -35,6 +36,22 @@ def _contract(tmp_path: Path, *, disconnected: bool = False) -> Path:
     output = tmp_path / "unified.json"
     consolidate_inputs([buses, lines, loads], output)
     return output
+
+
+def test_dgs_ascii_is_split_into_powerfactory_classes(tmp_path: Path) -> None:
+    dgs = tmp_path / "network.dgs"
+    dgs.write_text(
+        "* DIgSILENT DGS\n"
+        "$$ElmTerm;FID(a:40);OP(a:1);loc_name(a:80);uknom(r)\n"
+        "  1;C;B1;0,4\n\n"
+        "$$ElmLne;FID(a:40);OP(a:1);loc_name(a:80);dline(r)\n"
+        "  2;C;L1;0,125\n",
+        encoding="utf-8",
+    )
+    tables = _read_dgs_ascii(dgs)
+    assert tables["ElmTerm"][0]["FID"] == "1"
+    assert tables["ElmTerm"][0]["uknom"] == "0,4"
+    assert tables["ElmLne"][0]["loc_name"] == "L1"
 
 
 def test_builds_neutral_network_from_unified_contract(tmp_path: Path) -> None:

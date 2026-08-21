@@ -68,6 +68,7 @@ outputs/logs/*
 outputs/geo/*
 !outputs/geo/.gitkeep
 outputs/jobs/
+outputs/dgs_type_resolution*.json
 
 # Data (large / local; keep structure)
 data/raw/*

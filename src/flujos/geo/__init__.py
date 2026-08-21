@@ -16,6 +16,18 @@ from typing import Any
 from flujos import config
 from flujos.norms import geography_settings
 
+from .gis_network import (
+    GISColumnMap,
+    aggregate_loads_by_substation,
+    build_network_from_gis_layers,
+    create_aggregated_loads,
+    read_gis_layer,
+    set_pandapower_bus_geodata,
+    warn_unknown_substations,
+)
+from .powerflow_map import create_powerflow_map, neutral_result_layers
+from .street_routing import download_street_graph, nearest_street_nodes, route_lines_on_graph
+
 
 def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -125,13 +137,12 @@ def export_kml(
     for f in features:
         lat, lon = f["lat"], f["lon"]
         desc = (
-            f"action={f.get('action')}; severity={f.get('severity')}; "
-            f"approx={f.get('approximate')}"
+            f"action={f.get('action')}; severity={f.get('severity')}; approx={f.get('approximate')}"
         )
         placemarks.append(
             f"""
       <Placemark>
-        <name>{html.escape(str(f.get('element')))}</name>
+        <name>{html.escape(str(f.get("element")))}</name>
         <description>{html.escape(desc)}</description>
         <Point><coordinates>{lon},{lat},0</coordinates></Point>
       </Placemark>"""
@@ -151,7 +162,7 @@ def export_kml(
   <Document>
     <name>{html.escape(name)}</name>
     <description>Propuestas de planificación flujos — verificar rutas/vías en Google Earth</description>
-    {''.join(placemarks)}
+    {"".join(placemarks)}
     {line}
   </Document>
 </kml>
@@ -167,10 +178,7 @@ def google_earth_web_url(features: list[dict[str, Any]]) -> str:
         lon = geo.get("lon", -77.0428)
         return f"https://earth.google.com/web/@{lat},{lon},500a,1000d,35y,0h,0t,0r"
     f0 = features[0]
-    return (
-        f"https://earth.google.com/web/@{f0['lat']},{f0['lon']},"
-        f"800a,1200d,35y,0h,0t,0r"
-    )
+    return f"https://earth.google.com/web/@{f0['lat']},{f0['lon']},800a,1200d,35y,0h,0t,0r"
 
 
 def export_map_html(
@@ -298,4 +306,16 @@ __all__ = [
     "google_earth_web_url",
     "export_plan_geography",
     "export_siting_geography",
+    "aggregate_loads_by_substation",
+    "create_aggregated_loads",
+    "read_gis_layer",
+    "set_pandapower_bus_geodata",
+    "warn_unknown_substations",
+    "GISColumnMap",
+    "build_network_from_gis_layers",
+    "download_street_graph",
+    "nearest_street_nodes",
+    "route_lines_on_graph",
+    "create_powerflow_map",
+    "neutral_result_layers",
 ]

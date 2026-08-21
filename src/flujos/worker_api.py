@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import shutil
+import sys
 import threading
 import traceback
 import uuid
@@ -21,10 +24,16 @@ from flujos.automatic_pipeline import INPUT_EXTENSIONS, run_automatic_pipeline
 
 ROOT = Path(__file__).resolve().parents[2]
 JOBS_ROOT = ROOT / "outputs" / "jobs"
-SUPPORTED_STUDIES = {"power_flow", "pinn_screening"}
+SUPPORTED_STUDIES = {"power_flow", "pinn_screening", "pide"}
 REMOTE_HOSTS = {
-    "drive.google.com", "docs.google.com", "dropbox.com", "dropboxusercontent.com",
-    "onedrive.live.com", "1drv.ms", "blob.core.windows.net", "amazonaws.com",
+    "drive.google.com",
+    "docs.google.com",
+    "dropbox.com",
+    "dropboxusercontent.com",
+    "onedrive.live.com",
+    "1drv.ms",
+    "blob.core.windows.net",
+    "amazonaws.com",
     "r2.cloudflarestorage.com",
 }
 
@@ -39,6 +48,9 @@ app.add_middleware(
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+WORKER_STARTED_AT = _now()
 
 
 def _job_dir(job_id: str) -> Path:
@@ -67,7 +79,9 @@ class _NoRedirect(HTTPRedirectHandler):
 def _validate_remote(raw: str) -> str:
     parsed = urlparse(raw)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not any(host == item or host.endswith(f".{item}") for item in REMOTE_HOSTS):
+    if parsed.scheme != "https" or not any(
+        host == item or host.endswith(f".{item}") for item in REMOTE_HOSTS
+    ):
         raise HTTPException(status_code=400, detail="URL HTTPS o proveedor de nube no permitido")
     return raw
 
@@ -77,15 +91,23 @@ def _download_remote(raw: str, destination: Path) -> tuple[str, int]:
     current = _validate_remote(raw)
     for _ in range(4):
         try:
-            response = opener.open(Request(current, headers={"User-Agent": "FLUJOS/1.0"}), timeout=30)
+            response = opener.open(
+                Request(current, headers={"User-Agent": "FLUJOS/1.0"}), timeout=30
+            )
         except Exception as exc:
             # urllib representa las redirecciones bloqueadas como HTTPError con cabeceras.
-            location = getattr(exc, "headers", {}).get("Location") if getattr(exc, "headers", None) else None
+            location = (
+                getattr(exc, "headers", {}).get("Location")
+                if getattr(exc, "headers", None)
+                else None
+            )
             code = getattr(exc, "code", 0)
             if code in {301, 302, 303, 307, 308} and location:
                 current = _validate_remote(location)
                 continue
-            raise HTTPException(status_code=400, detail=f"No se pudo descargar el archivo remoto: {exc}") from exc
+            raise HTTPException(
+                status_code=400, detail=f"No se pudo descargar el archivo remoto: {exc}"
+            ) from exc
         name = Path(unquote(urlparse(current).path)).name or "remote.zip"
         if Path(name).suffix.lower() not in INPUT_EXTENSIONS:
             raise HTTPException(status_code=400, detail=f"Formato remoto no soportado: {name}")
@@ -96,11 +118,66 @@ def _download_remote(raw: str, destination: Path) -> tuple[str, int]:
     raise HTTPException(status_code=400, detail="Demasiadas redirecciones remotas")
 
 
-def _execute(job_id: str, system_id: str | None, revision: str | None) -> None:
+def _execute(
+    job_id: str,
+    system_id: str | None,
+    revision: str | None,
+    selected_studies: set[str] | None = None,
+) -> None:
     job_dir = _job_dir(job_id)
     try:
-        _write_status(job_dir, status="validating", progress=20, message="Validando y consolidando entradas")
-        _write_status(job_dir, status="running", progress=45, message="Ejecutando pandapower y GridLAB-D")
+        if selected_studies == {"pide"}:
+            from flujos.pide.io import export_plan, load_study_input
+            from flujos.pide.planner import build_pide_plan
+
+            inputs = list((job_dir / "inputs").glob("*.json"))
+            if len(inputs) != 1:
+                raise ValueError("El estudio PIDE exige exactamente un archivo JSON de entrada")
+            _write_status(
+                job_dir, status="validating", progress=20, message="Validando evidencia PIDE"
+            )
+            plan = build_pide_plan(load_study_input(inputs[0]))
+            artifacts = export_plan(plan, job_dir)
+            artifact_rows = [
+                {
+                    "name": "Resultado PIDE JSON",
+                    "url": f"/jobs/{job_id}/artifacts/{Path(artifacts['json']).name}",
+                },
+                {
+                    "name": "Formatos PIDE 01-15",
+                    "url": f"/jobs/{job_id}/artifacts/{Path(artifacts['formats_workbook']).name}",
+                },
+                {
+                    "name": "Informe PIDE integrado",
+                    "url": f"/jobs/{job_id}/artifacts/{Path(artifacts['integrated_report']).name}",
+                },
+                {
+                    "name": "Manifiesto documental",
+                    "url": f"/jobs/{job_id}/artifacts/{Path(artifacts['document_manifest']).name}",
+                },
+            ]
+            _write_status(
+                job_dir,
+                status="completed" if plan["status"] == "complete" else "completed_with_warnings",
+                progress=100,
+                message="PIDE preparado"
+                if plan["status"] == "complete"
+                else "PIDE preparado con evidencia pendiente",
+                finishedAt=_now(),
+                summary={
+                    "status": plan["status"],
+                    "section_status": plan["section_status"],
+                    "missing_deliverables": plan["deliverables"]["missing"],
+                },
+                artifacts=artifact_rows,
+            )
+            return
+        _write_status(
+            job_dir, status="validating", progress=20, message="Validando y consolidando entradas"
+        )
+        _write_status(
+            job_dir, status="running", progress=45, message="Ejecutando pandapower y GridLAB-D"
+        )
         summary = run_automatic_pipeline(
             input_directory=job_dir / "inputs",
             unified_output=job_dir / "unified_model.json",
@@ -112,12 +189,20 @@ def _execute(job_id: str, system_id: str | None, revision: str | None) -> None:
             job_dir,
             status="completed" if summary["ok"] else "completed_with_warnings",
             progress=100,
-            message="Estudios terminados" if summary["ok"] else "Estudios terminados con diferencias de validación",
+            message="Estudios terminados"
+            if summary["ok"]
+            else "Estudios terminados con diferencias de validación",
             finishedAt=_now(),
             summary=summary,
             artifacts=[
-                {"name": "Modelo unificado JSON", "url": f"/jobs/{job_id}/artifacts/unified_model.json"},
-                {"name": "Resultados técnicos JSON", "url": f"/jobs/{job_id}/artifacts/study_result.json"},
+                {
+                    "name": "Modelo unificado JSON",
+                    "url": f"/jobs/{job_id}/artifacts/unified_model.json",
+                },
+                {
+                    "name": "Resultados técnicos JSON",
+                    "url": f"/jobs/{job_id}/artifacts/study_result.json",
+                },
             ],
         )
     except Exception as exc:  # el error completo se conserva para auditoría local
@@ -132,8 +217,14 @@ def _execute(job_id: str, system_id: str | None, revision: str | None) -> None:
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "service": "flujos-worker"}
+def health() -> dict[str, str | int]:
+    return {
+        "status": "ok",
+        "service": "flujos-worker",
+        "processId": os.getpid(),
+        "pythonExecutable": sys.executable,
+        "startedAt": WORKER_STARTED_AT,
+    }
 
 
 @app.post("/jobs", status_code=202)
@@ -150,7 +241,12 @@ async def create_job(
         raise HTTPException(status_code=400, detail="Selección de estudios inválida") from exc
     if not selected or not selected <= SUPPORTED_STUDIES:
         unavailable = sorted(selected - SUPPORTED_STUDIES)
-        raise HTTPException(status_code=400, detail=f"Estudios aún no disponibles en el motor abierto: {', '.join(unavailable)}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Estudios aún no disponibles en el motor abierto: {', '.join(unavailable)}",
+        )
+    if "pide" in selected and selected != {"pide"}:
+        raise HTTPException(status_code=400, detail="PIDE debe ejecutarse como lote independiente")
     if not files and not url.strip():
         raise HTTPException(status_code=400, detail="No se recibieron archivos")
 
@@ -197,7 +293,7 @@ async def create_job(
     )
     threading.Thread(
         target=_execute,
-        args=(job_id, resolved_system, resolved_revision),
+        args=(job_id, resolved_system, resolved_revision, selected),
         daemon=True,
     ).start()
     return {"ok": True, "batchId": job_id, **status}
@@ -211,11 +307,82 @@ def get_job(job_id: str) -> dict[str, Any]:
     return {"ok": True, "batchId": job_id, **json.loads(path.read_text(encoding="utf-8"))}
 
 
+@app.get("/jobs/{job_id}/results-summary")
+def results_summary(job_id: str) -> dict[str, Any]:
+    path = _job_dir(job_id) / "study_result.json"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Resultados aún no disponibles")
+    result = json.loads(path.read_text(encoding="utf-8"))
+    solvers: dict[str, Any] = {}
+    for name, solver in result.get("solvers", {}).items():
+        buses = [
+            item
+            for item in solver.get("buses", [])
+            if math.isfinite(float(item.get("voltage_pu", math.nan)))
+        ]
+        lines = [
+            item
+            for item in solver.get("lines", [])
+            if math.isfinite(float(item.get("loading_percent", math.nan)))
+        ]
+        ordered_buses = sorted(buses, key=lambda item: float(item["voltage_pu"]))
+        ordered_lines = sorted(
+            lines, key=lambda item: float(item["loading_percent"]), reverse=True
+        )
+        solvers[name] = {
+            "converged": bool(solver.get("converged")),
+            "bus_count": len(buses),
+            "line_count": len(lines),
+            "min_voltage_pu": float(ordered_buses[0]["voltage_pu"])
+            if ordered_buses
+            else None,
+            "max_voltage_pu": float(ordered_buses[-1]["voltage_pu"])
+            if ordered_buses
+            else None,
+            "max_loading_percent": float(ordered_lines[0]["loading_percent"])
+            if ordered_lines
+            else None,
+            "lowest_voltage_buses": ordered_buses[:10],
+            "highest_loaded_lines": ordered_lines[:10],
+            "metadata": solver.get("metadata", {}),
+        }
+    validation = result.get("cross_validation", {})
+    return {
+        "network": result.get("network", {}),
+        "solvers": solvers,
+        "validation": {
+            "ok": bool(validation.get("ok")),
+            "status": validation.get("status"),
+            "issue_count": len(validation.get("issues", [])),
+            "coverage": validation.get("coverage", {}),
+            "tolerances": validation.get("tolerances", {}),
+            "approval_allowed": bool(validation.get("approval_allowed")),
+            "note": validation.get("note"),
+        },
+        "production_ready": bool(result.get("production_ready")),
+    }
+
+
 @app.get("/jobs/{job_id}/artifacts/{filename}")
 def artifact(job_id: str, filename: str) -> FileResponse:
-    if filename not in {"unified_model.json", "study_result.json"}:
+    allowed = {
+        "unified_model.json",
+        "study_result.json",
+        "pide_result.json",
+        "pide_formatos_01_15.xlsx",
+        "pide_informe_integrado.pdf",
+        "document_manifest.json",
+    }
+    if filename not in allowed:
         raise HTTPException(status_code=404, detail="Artefacto inexistente")
     path = _job_dir(job_id) / filename
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Artefacto aún no disponible")
-    return FileResponse(path, filename=filename, media_type="application/json")
+    media_types = {
+        ".json": "application/json",
+        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".pdf": "application/pdf",
+    }
+    return FileResponse(
+        path, filename=filename, media_type=media_types.get(path.suffix, "application/octet-stream")
+    )

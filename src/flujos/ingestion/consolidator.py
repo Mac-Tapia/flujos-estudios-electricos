@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import math
+import re
 import sqlite3
 import xml.etree.ElementTree as ET
 import zipfile
@@ -42,15 +44,21 @@ def load_unified_model(path: str | Path, *, require_ready: bool = True) -> dict[
     except (OSError, json.JSONDecodeError) as exc:
         raise ConsolidationError(f"Modelo unificado ilegible: {source}: {exc}") from exc
     if payload.get("schema") != "flujos.unified-electrical-model":
-        raise ConsolidationError("Contrato incorrecto: falta schema flujos.unified-electrical-model")
+        raise ConsolidationError(
+            "Contrato incorrecto: falta schema flujos.unified-electrical-model"
+        )
     expected = payload.get("content_sha256")
     unsigned = dict(payload)
     unsigned.pop("content_sha256", None)
-    actual = sha256(json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    actual = sha256(
+        json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
     if not expected or expected != actual:
         raise ConsolidationError("El contenido del modelo fue alterado o está incompleto")
     if require_ready and not payload.get("ready_for_modules"):
-        raise ConsolidationError(f"Modelo no apto para módulos: {payload.get('validation', {}).get('errors', [])}")
+        raise ConsolidationError(
+            f"Modelo no apto para módulos: {payload.get('validation', {}).get('errors', [])}"
+        )
     return payload
 
 
@@ -96,7 +104,9 @@ def _clean(value: Any) -> Any:
 def _rows(frame: pd.DataFrame) -> list[dict[str, Any]]:
     frame = frame.copy()
     frame.columns = [str(column).strip() for column in frame.columns]
-    return [{str(key): _clean(value) for key, value in row.items()} for row in frame.to_dict("records")]
+    return [
+        {str(key): _clean(value) for key, value in row.items()} for row in frame.to_dict("records")
+    ]
 
 
 def _metadata_from_rows(rows: list[dict[str, Any]]) -> tuple[str | None, str | None]:
@@ -114,7 +124,9 @@ def _metadata_from_rows(rows: list[dict[str, Any]]) -> tuple[str | None, str | N
     return unique(SYSTEM_COLUMNS), unique(REVISION_COLUMNS)
 
 
-def _identity_from_datasets(datasets: dict[str, list[dict[str, Any]]]) -> tuple[dict[str, Any], list[str]]:
+def _identity_from_datasets(
+    datasets: dict[str, list[dict[str, Any]]],
+) -> tuple[dict[str, Any], list[str]]:
     """Obtiene evidencia empresarial y espacial sin inventar una ubicación."""
     companies: set[str] = set()
     company_types: set[str] = set()
@@ -134,7 +146,9 @@ def _identity_from_datasets(datasets: dict[str, list[dict[str, Any]]]) -> tuple[
 
     for name, rows in datasets.items():
         companies.update(str(value).strip() for value in values(rows, COMPANY_COLUMNS))
-        company_types.update(str(value).strip().lower() for value in values(rows, COMPANY_TYPE_COLUMNS))
+        company_types.update(
+            str(value).strip().lower() for value in values(rows, COMPANY_TYPE_COLUMNS)
+        )
         places.update(str(value).strip() for value in values(rows, PLACE_COLUMNS))
         for value in values(rows, EPSG_COLUMNS):
             try:
@@ -146,7 +160,11 @@ def _identity_from_datasets(datasets: dict[str, list[dict[str, Any]]]) -> tuple[
                 zones.add(int(float(value)))
             except (TypeError, ValueError):
                 errors.append(f"{name}: zona UTM inválida {value!r}")
-        hemispheres.update(str(value).strip().upper()[0] for value in values(rows, HEMISPHERE_COLUMNS) if str(value).strip())
+        hemispheres.update(
+            str(value).strip().upper()[0]
+            for value in values(rows, HEMISPHERE_COLUMNS)
+            if str(value).strip()
+        )
         eastings = values(rows, EASTING_COLUMNS)
         northings = values(rows, NORTHING_COLUMNS)
         if bool(eastings) != bool(northings) or len(eastings) != len(northings):
@@ -178,7 +196,9 @@ def _identity_from_datasets(datasets: dict[str, list[dict[str, Any]]]) -> tuple[
     if len(company_types) > 1:
         errors.append(f"Se detectaron tipos de empresa distintos: {sorted(company_types)}")
     if len(epsgs) > 1 or len(zones) > 1 or len(hemispheres) > 1:
-        errors.append(f"CRS UTM inconsistente: epsg={sorted(epsgs)}, zonas={sorted(zones)}, hemisferios={sorted(hemispheres)}")
+        errors.append(
+            f"CRS UTM inconsistente: epsg={sorted(epsgs)}, zonas={sorted(zones)}, hemisferios={sorted(hemispheres)}"
+        )
     if points and (not zones or not hemispheres):
         errors.append("Hay coordenadas UTM pero falta zona/hemisferio o EPSG")
 
@@ -187,24 +207,49 @@ def _identity_from_datasets(datasets: dict[str, list[dict[str, Any]]]) -> tuple[
     if points:
         east = [point[0] for point in points]
         north = [point[1] for point in points]
-        bounds = {"min_easting": min(east), "min_northing": min(north), "max_easting": max(east), "max_northing": max(north)}
+        bounds = {
+            "min_easting": min(east),
+            "min_northing": min(north),
+            "max_easting": max(east),
+            "max_northing": max(north),
+        }
         centroid = {"easting": sum(east) / len(east), "northing": sum(north) / len(north)}
         if math.hypot(max(east) - min(east), max(north) - min(north)) > 250_000:
-            errors.append("La extensión espacial supera 250 km; revise si los archivos pertenecen a la misma red")
+            errors.append(
+                "La extensión espacial supera 250 km; revise si los archivos pertenecen a la misma red"
+            )
 
     identity = {
-        "company": next(iter(companies), None), "company_type": next(iter(company_types), None),
-        "places": sorted(places), "crs": {"epsg": next(iter(epsgs), None), "utm_zone": next(iter(zones), None), "hemisphere": next(iter(hemispheres), None)},
-        "spatial": {"coordinate_system": "UTM", "point_count": len(points), "centroid": centroid, "bounds": bounds},
+        "company": next(iter(companies), None),
+        "company_type": next(iter(company_types), None),
+        "places": sorted(places),
+        "crs": {
+            "epsg": next(iter(epsgs), None),
+            "utm_zone": next(iter(zones), None),
+            "hemisphere": next(iter(hemispheres), None),
+        },
+        "spatial": {
+            "coordinate_system": "UTM",
+            "point_count": len(points),
+            "centroid": centroid,
+            "bounds": bounds,
+        },
     }
     return identity, errors
 
 
 def _family(suffix: str) -> str:
     return {
-        ".dgs": "powerfactory", ".geojson": "gis", ".gpkg": "gis",
-        ".xls": "table", ".xlsx": "table", ".csv": "table", ".txt": "table",
-        ".xml": "exchange", ".json": "exchange", ".zip": "package",
+        ".dgs": "powerfactory",
+        ".geojson": "gis",
+        ".gpkg": "gis",
+        ".xls": "table",
+        ".xlsx": "table",
+        ".csv": "table",
+        ".txt": "table",
+        ".xml": "exchange",
+        ".json": "exchange",
+        ".zip": "package",
     }.get(suffix, "unknown")
 
 
@@ -223,20 +268,28 @@ def _read_xml(path: Path) -> list[dict[str, Any]]:
 
 def _read_json(path: Path) -> dict[str, list[dict[str, Any]]]:
     payload = json.loads(path.read_text(encoding="utf-8-sig"))
-    if path.suffix.lower() == ".geojson" or (isinstance(payload, dict) and payload.get("type") == "FeatureCollection"):
+    if path.suffix.lower() == ".geojson" or (
+        isinstance(payload, dict) and payload.get("type") == "FeatureCollection"
+    ):
         rows = []
         for feature in payload.get("features", []):
             row = dict(feature.get("properties") or {})
             row["geometry"] = feature.get("geometry")
-            rows.append({key: _clean(value) if key != "geometry" else value for key, value in row.items()})
+            rows.append(
+                {key: _clean(value) if key != "geometry" else value for key, value in row.items()}
+            )
         return {"features": rows}
     if isinstance(payload, list):
-        return {"records": [item if isinstance(item, dict) else {"value": item} for item in payload]}
+        return {
+            "records": [item if isinstance(item, dict) else {"value": item} for item in payload]
+        }
     if isinstance(payload, dict):
         tables: dict[str, list[dict[str, Any]]] = {}
         for key, value in payload.items():
             if isinstance(value, list):
-                tables[str(key)] = [item if isinstance(item, dict) else {"value": item} for item in value]
+                tables[str(key)] = [
+                    item if isinstance(item, dict) else {"value": item} for item in value
+                ]
         if tables:
             return tables
         return {"record": [payload]}
@@ -244,10 +297,20 @@ def _read_json(path: Path) -> dict[str, list[dict[str, Any]]]:
 
 
 def _read_gpkg(path: Path) -> dict[str, list[dict[str, Any]]]:
-    excluded = {"gpkg_spatial_ref_sys", "gpkg_contents", "gpkg_geometry_columns", "gpkg_tile_matrix", "gpkg_tile_matrix_set", "sqlite_sequence"}
+    excluded = {
+        "gpkg_spatial_ref_sys",
+        "gpkg_contents",
+        "gpkg_geometry_columns",
+        "gpkg_tile_matrix",
+        "gpkg_tile_matrix_set",
+        "sqlite_sequence",
+    }
     tables: dict[str, list[dict[str, Any]]] = {}
     with sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True) as connection:
-        names = [row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        names = [
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        ]
         for name in names:
             if name in excluded or name.startswith("rtree_"):
                 continue
@@ -255,8 +318,58 @@ def _read_gpkg(path: Path) -> dict[str, list[dict[str, Any]]]:
             frame = pd.read_sql_query(f'SELECT * FROM "{safe}"', connection)
             # Las geometrías binarias se conservan como hex para un JSON portable.
             for column in frame.columns:
-                frame[column] = frame[column].map(lambda value: value.hex() if isinstance(value, bytes) else value)
+                frame[column] = frame[column].map(
+                    lambda value: value.hex() if isinstance(value, bytes) else value
+                )
             tables[name] = _rows(frame)
+    return tables
+
+
+def _dgs_header(value: str) -> str:
+    """Convierte ``FID(a:40)`` a ``FID`` conservando nombres de matrices."""
+    return re.sub(r"\([^)]*\)$", "", value.strip())
+
+
+def _read_dgs_ascii(path: Path) -> dict[str, list[dict[str, Any]]]:
+    """Separa las tablas ``$$Class`` de un DGS ASCII de PowerFactory."""
+    raw = path.read_bytes()
+    text = None
+    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        raise ConsolidationError(f"No se pudo decodificar el DGS: {path.name}")
+    tables: dict[str, list[dict[str, Any]]] = {}
+    table: str | None = None
+    headers: list[str] = []
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("*"):
+            continue
+        if stripped.startswith("$$"):
+            values = next(csv.reader([stripped[2:]], delimiter=";", quotechar='"'))
+            table = values[0].strip()
+            headers = [_dgs_header(value) for value in values[1:]]
+            if not table or not headers:
+                raise ConsolidationError(f"DGS línea {line_number}: cabecera inválida")
+            tables.setdefault(table, [])
+            continue
+        if table is None:
+            continue
+        values = next(csv.reader([stripped], delimiter=";", quotechar='"'))
+        if len(values) > len(headers):
+            raise ConsolidationError(
+                f"DGS {table}, línea {line_number}: {len(values)} valores para {len(headers)} columnas"
+            )
+        values.extend([""] * (len(headers) - len(values)))
+        tables[table].append(
+            {header: _clean(value.strip()) for header, value in zip(headers, values, strict=True)}
+        )
+    if not tables:
+        raise ConsolidationError(f"DGS sin secciones $$ utilizables: {path.name}")
     return tables
 
 
@@ -268,9 +381,17 @@ def _read_file(path: Path) -> dict[str, list[dict[str, Any]]]:
         try:
             return {path.stem: _rows(pd.read_csv(path, sep=None, engine="python"))}
         except Exception:
-            return {path.stem: [{"line": line} for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]}
+            return {
+                path.stem: [
+                    {"line": line}
+                    for line in path.read_text(encoding="utf-8-sig").splitlines()
+                    if line.strip()
+                ]
+            }
     if suffix in {".xls", ".xlsx"}:
-        return {str(name): _rows(frame) for name, frame in pd.read_excel(path, sheet_name=None).items()}
+        return {
+            str(name): _rows(frame) for name, frame in pd.read_excel(path, sheet_name=None).items()
+        }
     if suffix in {".json", ".geojson"}:
         return _read_json(path)
     if suffix == ".xml":
@@ -279,7 +400,7 @@ def _read_file(path: Path) -> dict[str, list[dict[str, Any]]]:
         # DGS ASCII suele ser delimitado; si el export es XML, se procesa como XML.
         if path.read_bytes()[:256].lstrip().startswith(b"<"):
             return {path.stem: _read_xml(path)}
-        return {path.stem: _rows(pd.read_csv(path, sep=None, engine="python", comment="#"))}
+        return _read_dgs_ascii(path)
     if suffix == ".gpkg":
         return _read_gpkg(path)
     raise ConsolidationError(f"No hay adaptador estructurado para {path.name}")
@@ -309,13 +430,21 @@ def _expand(paths: Iterable[Path]) -> tuple[list[Path], list[TemporaryDirectory[
         with zipfile.ZipFile(path) as archive:
             members = _safe_zip_members(path)
             archive.extractall(temp.name, members=members)
-        expanded.extend(item for item in Path(temp.name).rglob("*") if item.is_file() and item.suffix.lower() in SUPPORTED - {".zip"})
+        expanded.extend(
+            item
+            for item in Path(temp.name).rglob("*")
+            if item.is_file() and item.suffix.lower() in SUPPORTED - {".zip"}
+        )
     return expanded, temporaries
 
 
 def consolidate_inputs(
-    inputs: Iterable[str | Path], output: str | Path, *, system_id: str | None = None,
-    revision: str | None = None, strict: bool = True,
+    inputs: Iterable[str | Path],
+    output: str | Path,
+    *,
+    system_id: str | None = None,
+    revision: str | None = None,
+    strict: bool = True,
 ) -> dict[str, Any]:
     """Califica y consolida archivos; falla si mezcla sistema/revisión o hay fuentes inválidas."""
     original = [Path(item).resolve() for item in inputs]
@@ -324,7 +453,9 @@ def consolidate_inputs(
     missing = [str(path) for path in original if not path.is_file()]
     unsupported = [path.name for path in original if path.suffix.lower() not in SUPPORTED]
     if missing or unsupported:
-        raise ConsolidationError(f"Entradas inválidas; faltantes={missing}, no_soportadas={unsupported}")
+        raise ConsolidationError(
+            f"Entradas inválidas; faltantes={missing}, no_soportadas={unsupported}"
+        )
 
     expanded, temporaries = _expand(original)
     datasets: dict[str, list[dict[str, Any]]] = {}
@@ -340,7 +471,9 @@ def consolidate_inputs(
                 file_systems = {item[0] for item in metadata if item[0]}
                 file_revisions = {item[1] for item in metadata if item[1]}
                 if len(file_systems) > 1 or len(file_revisions) > 1:
-                    raise ConsolidationError(f"{path.name}: hojas/tablas de sistemas o revisiones diferentes")
+                    raise ConsolidationError(
+                        f"{path.name}: hojas/tablas de sistemas o revisiones diferentes"
+                    )
                 found_system = next(iter(file_systems), None)
                 found_revision = next(iter(file_revisions), None)
                 if found_system:
@@ -352,7 +485,19 @@ def consolidate_inputs(
                     key = f"{path.stem}::{table}"
                     datasets[key] = rows
                     keys.append(key)
-                sources.append(SourceRecord(str(path), path.name, path.suffix.lower(), _family(path.suffix.lower()), _hash(path), path.stat().st_size, found_system, found_revision, tuple(keys)))
+                sources.append(
+                    SourceRecord(
+                        str(path),
+                        path.name,
+                        path.suffix.lower(),
+                        _family(path.suffix.lower()),
+                        _hash(path),
+                        path.stat().st_size,
+                        found_system,
+                        found_revision,
+                        tuple(keys),
+                    )
+                )
             except Exception as exc:
                 errors.append(f"{path.name}: {exc}")
     finally:
@@ -369,8 +514,10 @@ def consolidate_inputs(
         errors.append(f"Se detectaron revisiones distintas: {sorted(revisions)}")
     identity, identity_errors = _identity_from_datasets(datasets)
     errors.extend(identity_errors)
-    if not systems and identity["company"] and (
-        identity["places"] or identity["spatial"]["point_count"]
+    if (
+        not systems
+        and identity["company"]
+        and (identity["places"] or identity["spatial"]["point_count"])
     ):
         evidence = json.dumps(identity, ensure_ascii=False, sort_keys=True).encode()
         slug = "-".join(str(identity["company"]).upper().split())[:32]
@@ -385,14 +532,24 @@ def consolidate_inputs(
         raise ConsolidationError("; ".join(errors))
 
     payload: dict[str, Any] = {
-        "schema": "flujos.unified-electrical-model", "schema_version": "1.0.0",
+        "schema": "flujos.unified-electrical-model",
+        "schema_version": "1.0.0",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-        "system_id": final_system, "revision": final_revision,
+        "system_id": final_system,
+        "revision": final_revision,
         "identity": identity,
-        "ready_for_modules": not errors, "validation": {"errors": errors, "source_count": len(sources), "dataset_count": len(datasets)},
-        "sources": [asdict(source) for source in sources], "datasets": datasets,
+        "ready_for_modules": not errors,
+        "validation": {
+            "errors": errors,
+            "source_count": len(sources),
+            "dataset_count": len(datasets),
+        },
+        "sources": [asdict(source) for source in sources],
+        "datasets": datasets,
     }
-    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    canonical = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()
     payload["content_sha256"] = sha256(canonical).hexdigest()
     destination = Path(output)
     destination.parent.mkdir(parents=True, exist_ok=True)

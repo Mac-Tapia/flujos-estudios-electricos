@@ -20,9 +20,9 @@ from flujos.solvers.base import (
 )
 
 ALIASES: dict[str, tuple[str, ...]] = {
-    "id": ("id", "name", "nombre", "element_id", "codigo"),
+    "id": ("id", "fid", "name", "nombre", "element_id", "codigo"),
     "bus": ("bus", "bus_id", "node", "nodo", "terminal"),
-    "nominal_kv": ("nominal_kv", "vn_kv", "kv", "tension_kv", "voltaje_kv"),
+    "nominal_kv": ("nominal_kv", "vn_kv", "uknom", "kv", "tension_kv", "voltaje_kv"),
     "from_bus": ("from_bus", "from", "bus_from", "nodo_origen", "desde"),
     "to_bus": ("to_bus", "to", "bus_to", "nodo_destino", "hasta"),
     "length_km": ("length_km", "longitud_km", "len_km", "length"),
@@ -69,7 +69,7 @@ def _float(row: dict[str, Any], field: str, dataset: str, default: float | None 
     if value is None:
         raise ConsolidationError(f"{dataset}: falta campo numérico {field}")
     try:
-        return float(value)
+        return float(str(value).replace(",", "."))
     except (TypeError, ValueError) as exc:
         raise ConsolidationError(f"{dataset}: {field} no numérico: {value!r}") from exc
 
@@ -90,6 +90,16 @@ def _bool(row: dict[str, Any], field: str, default: bool = True) -> bool:
 
 def _kind(name: str, rows: list[dict[str, Any]]) -> str | None:
     label = name.lower()
+    if "elmterm" in label:
+        return "bus"
+    if "elmlne" in label and "elmlnesec" not in label:
+        return "line"
+    if "elmlod" in label:
+        return "load"
+    if "elmtr2" in label:
+        return "transformer"
+    if "elmxnet" in label:
+        return "external_grid"
     if any(token in label for token in ("bus", "barr", "node", "nodo", "terminal")):
         return "bus"
     if any(token in label for token in ("line", "línea", "linea", "branch", "tramo")):
@@ -169,6 +179,27 @@ def build_network_model(source: str | Path | dict[str, Any]) -> NetworkModel:
     contract = load_unified_model(source) if not isinstance(source, dict) else source
     if not contract.get("ready_for_modules"):
         raise ConsolidationError("El contrato no está listo para módulos")
+    datasets = contract.get("datasets", {})
+    dgs_lines = next((rows for name, rows in datasets.items() if name.endswith("::ElmLne")), None)
+    if dgs_lines is not None:
+        from flujos import config
+        from flujos.ingestion.dgs_network_builder import build_dgs_network_model
+        from flujos.ingestion.dgs_type_resolver import complete_empty_dgs_line_types
+
+        class_tables: dict[str, list[dict[str, Any]]] = {}
+        for dataset_name, rows in datasets.items():
+            class_name = dataset_name.rsplit("::", 1)[-1]
+            class_tables.setdefault(class_name, []).extend(rows)
+        settings = config.study_section("dgs_import")
+        if settings.get("complete_empty_type_only", True):
+            complete_empty_dgs_line_types(
+                class_tables,
+                defaults_by_voltage=settings.get("type_defaults_by_voltage") or {},
+                unknown_voltage_default=settings.get("unknown_voltage_default"),
+            )
+        return build_dgs_network_model(
+            class_tables, name=str(contract.get("system_id") or "DGS network")
+        )
     typed = _typed_rows(contract.get("datasets", {}))
     buses = tuple(
         Bus(str(_required(row, "id", name)), _float(row, "nominal_kv", name))

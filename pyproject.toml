@@ -33,6 +33,7 @@ dependencies = [
   "fastapi>=0.115,<1",
   "uvicorn[standard]>=0.30,<1",
   "python-multipart>=0.0.20,<1",
+  "reportlab>=5.0,<6",
 ]
 
 [project.optional-dependencies]
@@ -45,6 +46,15 @@ decision = [
 ]
 open-grid = [
   "pandapower>=3.0,<4",
+]
+gis = [
+  "geopandas>=0.14",
+  "fiona>=1.9",
+  "pyogrio>=0.7",
+  "shapely>=2.0",
+  "networkx>=3.2",
+  "osmnx>=2.0",
+  "folium>=0.16",
 ]
 dev = [
   "pytest>=7.4",

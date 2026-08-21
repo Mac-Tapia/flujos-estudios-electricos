@@ -1,0 +1,183 @@
+"""Adaptador DGS ASCII V7 a contrato neutral de cálculo."""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from typing import Any, Mapping
+
+from flujos.solvers.base import Bus, ExternalGrid, Line, Load, NetworkModel, Transformer
+
+from .consolidator import ConsolidationError
+
+
+def _number(value: Any, default: float | None = None) -> float:
+    if value in (None, ""):
+        if default is None:
+            raise ValueError("valor ausente")
+        return default
+    return float(str(value).replace(",", "."))
+
+
+def build_dgs_network_model(
+    tables: Mapping[str, list[dict[str, Any]]], *, name: str
+) -> NetworkModel:
+    terms = {str(row["FID"]): row for row in tables.get("ElmTerm") or [] if row.get("FID")}
+    types_line = {str(row["FID"]): row for row in tables.get("TypLne") or [] if row.get("FID")}
+    types_tr = {str(row["FID"]): row for row in tables.get("TypTr2") or [] if row.get("FID")}
+    endpoints: dict[str, list[str]] = defaultdict(list)
+    for cubic in tables.get("StaCubic") or []:
+        object_id, terminal = cubic.get("obj_id"), cubic.get("fold_id")
+        if object_id and terminal in terms and str(terminal) not in endpoints[str(object_id)]:
+            endpoints[str(object_id)].append(str(terminal))
+
+    # Un acoplador cerrado representa continuidad eléctrica, no una línea con
+    # impedancia artificial. Contraer sus terminales evita matrices numéricas
+    # mal condicionadas y conserva abiertos los acopladores desconectados.
+    parent = {identifier: identifier for identifier in terms}
+
+    def find(identifier: str) -> str:
+        while parent[identifier] != identifier:
+            parent[identifier] = parent[parent[identifier]]
+            identifier = parent[identifier]
+        return identifier
+
+    def union(left: str, right: str) -> None:
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parent[right_root] = left_root
+
+    for row in tables.get("ElmCoup") or []:
+        if str(row.get("on_off") or "1") != "1":
+            continue
+        connected = [terminal for terminal in endpoints.get(str(row.get("FID") or ""), [])]
+        if len(connected) == 2:
+            union(connected[0], connected[1])
+
+    representative = {identifier: find(identifier) for identifier in terms}
+    grouped_terms: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for identifier, row in terms.items():
+        grouped_terms[representative[identifier]].append(row)
+    buses = tuple(
+        Bus(identifier, max(_number(row.get("uknom"), 0) for row in rows))
+        for identifier, rows in grouped_terms.items()
+        if max(_number(row.get("uknom"), 0) for row in rows) > 0
+        and any(str(row.get("outserv") or "0") != "1" for row in rows)
+    )
+    active_bus_ids = {bus.id for bus in buses}
+
+    def connected_buses(identifier: str) -> list[str]:
+        return list(
+            dict.fromkeys(
+                representative[terminal]
+                for terminal in endpoints.get(identifier, [])
+                if terminal in representative and representative[terminal] in active_bus_ids
+            )
+        )
+
+    lines: list[Line] = []
+    skipped = []
+    for row in tables.get("ElmLne") or []:
+        if str(row.get("outserv") or "0") == "1":
+            continue
+        identifier = str(row.get("FID") or "")
+        connected = connected_buses(identifier)
+        type_row = types_line.get(str(row.get("typ_id") or ""))
+        if len(connected) != 2 or type_row is None:
+            skipped.append(identifier)
+            continue
+        lines.append(
+            Line(
+                identifier,
+                connected[0],
+                connected[1],
+                _number(row.get("dline")),
+                _number(type_row.get("rline")),
+                _number(type_row.get("xline")),
+                0.0,
+                _number(type_row.get("InomAir"), _number(type_row.get("sline"), 0.1)),
+            )
+        )
+
+    transformers = []
+    for row in tables.get("ElmTr2") or []:
+        if str(row.get("outserv") or "0") == "1":
+            continue
+        identifier = str(row.get("FID") or "")
+        connected = connected_buses(identifier)
+        type_row = types_tr.get(str(row.get("typ_id") or ""))
+        if len(connected) != 2 or type_row is None:
+            continue
+        high, low = sorted(
+            connected,
+            key=lambda bus: next(item.nominal_kv for item in buses if item.id == bus),
+            reverse=True,
+        )
+        transformers.append(
+            Transformer(
+                identifier,
+                high,
+                low,
+                _number(type_row.get("strn")),
+                _number(type_row.get("uktr")),
+                max(
+                    0.0,
+                    _number(type_row.get("pcutr"), 0)
+                    / max(_number(type_row.get("strn")), 1e-9)
+                    / 10,
+                ),
+            )
+        )
+
+    loads = []
+    for class_name in ("ElmLod", "ElmLodlv"):
+        for row in tables.get(class_name) or []:
+            identifier = str(row.get("FID") or "")
+            connected = connected_buses(identifier)
+            if len(connected) != 1:
+                continue
+            p = _number(row.get("plini"), 0) * _number(row.get("scale0"), 1)
+            if class_name == "ElmLodlv":
+                p /= 1000.0  # PowerFactory exporta plini de ElmLodlv en kW.
+            if row.get("qlini") not in (None, ""):
+                q = _number(row.get("qlini"))
+                if class_name == "ElmLodlv":
+                    q /= 1000.0
+            else:
+                cosphi = min(1.0, max(1e-6, _number(row.get("coslini"), 1)))
+                q = (
+                    abs(p)
+                    * math.tan(math.acos(cosphi))
+                    * (-1 if str(row.get("pf_recap") or "0") == "1" else 1)
+                )
+            loads.append(Load(identifier, connected[0], p, q))
+
+    grids = []
+    for row in tables.get("ElmXnet") or []:
+        if str(row.get("outserv") or "0") == "1":
+            continue
+        identifier = str(row.get("FID") or "")
+        connected = connected_buses(identifier)
+        if len(connected) == 1:
+            grids.append(ExternalGrid(connected[0], _number(row.get("usetp"), 1)))
+    if not grids:
+        raise ConsolidationError("DGS: no se encontró ElmXnet conectado mediante StaCubic")
+    model = NetworkModel(
+        name=name,
+        buses=buses,
+        lines=tuple(lines),
+        transformers=tuple(transformers),
+        loads=tuple(loads),
+        generators=tuple(),
+        external_grids=tuple({item.bus: item for item in grids}.values()),
+        metadata={
+            "source": "DGS V7",
+            "type_completion": "fill_empty_only",
+            "contracted_closed_couplers": str(
+                sum(1 for key, value in representative.items() if key != value)
+            ),
+            "skipped_unconnected_lines": str(len(skipped)),
+        },
+    )
+    model.validate()
+    return model

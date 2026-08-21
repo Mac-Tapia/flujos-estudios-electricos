@@ -131,6 +131,7 @@ def ensure_output_dirs() -> None:
         CSV_DIR,
         JSON_DIR,
         OUTPUTS_DIR / "geo",
+        OUTPUTS_DIR / "pide",
         DATA_DIR / "raw",
         DATA_DIR / "processed",
         DATA_DIR / "reference",
