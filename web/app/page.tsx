@@ -108,6 +108,14 @@ export default function Home() {
   }, [result?.batchId, result?.status]);
 
   useEffect(() => {
+    if (mapData || !result?.batchId || !["completed", "completed_with_warnings"].includes(result.status || "")) return;
+    void fetch(`http://127.0.0.1:8765/jobs/${result.batchId}/network.geojson`)
+      .then((response) => response.ok ? response.json() as Promise<GeoJsonObject> : null)
+      .then((payload) => { if (payload) setMapData(payload); })
+      .catch(() => undefined);
+  }, [mapData, result?.batchId, result?.status]);
+
+  useEffect(() => {
     if (!result?.batchId || !["completed", "completed_with_warnings"].includes(result.status || "")) return;
     void fetch(`http://127.0.0.1:8765/jobs/${result.batchId}/results-summary`)
       .then((response) => {

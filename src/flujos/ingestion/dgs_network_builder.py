@@ -181,3 +181,97 @@ def build_dgs_network_model(
     )
     model.validate()
     return model
+
+
+def build_dgs_geojson(
+    tables: Mapping[str, list[dict[str, Any]]],
+    *,
+    bus_results: Mapping[str, Mapping[str, Any]] | None = None,
+    line_results: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Construye el plano georreferenciado DGS sin alterar sus coordenadas."""
+    terms = {str(row["FID"]): row for row in tables.get("ElmTerm") or [] if row.get("FID")}
+    endpoints: dict[str, list[str]] = defaultdict(list)
+    for cubic in tables.get("StaCubic") or []:
+        object_id, terminal = cubic.get("obj_id"), str(cubic.get("fold_id") or "")
+        if object_id and terminal in terms and terminal not in endpoints[str(object_id)]:
+            endpoints[str(object_id)].append(terminal)
+    parent = {identifier: identifier for identifier in terms}
+
+    def find(identifier: str) -> str:
+        while parent[identifier] != identifier:
+            parent[identifier] = parent[parent[identifier]]
+            identifier = parent[identifier]
+        return identifier
+
+    for row in tables.get("ElmCoup") or []:
+        if str(row.get("on_off") or "1") != "1":
+            continue
+        connected = endpoints.get(str(row.get("FID") or ""), [])
+        if len(connected) == 2:
+            left, right = find(connected[0]), find(connected[1])
+            if left != right:
+                parent[right] = left
+    representative = {identifier: find(identifier) for identifier in terms}
+    coordinates: dict[str, tuple[float, float]] = {}
+    for identifier, row in terms.items():
+        try:
+            latitude, longitude = _number(row.get("GPSlat")), _number(row.get("GPSlon"))
+        except ValueError:
+            continue
+        if (latitude == 0 and longitude == 0) or not (
+            -90 <= latitude <= 90 and -180 <= longitude <= 180
+        ):
+            continue
+        coordinates.setdefault(representative[identifier], (longitude, latitude))
+
+    features: list[dict[str, Any]] = []
+    for identifier, (longitude, latitude) in coordinates.items():
+        source = terms.get(identifier, {})
+        result = (bus_results or {}).get(identifier, {})
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [longitude, latitude]},
+                "properties": {
+                    "id": identifier,
+                    "name": source.get("loc_name") or identifier,
+                    "element_type": "bus",
+                    "nominal_kv": _number(source.get("uknom"), 0),
+                    "voltage_pu": result.get("voltage_pu"),
+                    "angle_deg": result.get("angle_deg"),
+                },
+            }
+        )
+    for class_name, element_type in (("ElmLne", "line"), ("ElmTr2", "transformer")):
+        for row in tables.get(class_name) or []:
+            identifier = str(row.get("FID") or "")
+            connected = list(
+                dict.fromkeys(
+                    representative[item]
+                    for item in endpoints.get(identifier, [])
+                    if item in representative and representative[item] in coordinates
+                )
+            )
+            if len(connected) != 2:
+                continue
+            result = (line_results or {}).get(identifier, {})
+            features.append(
+                {
+                    "type": "Feature",
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [
+                            list(coordinates[connected[0]]),
+                            list(coordinates[connected[1]]),
+                        ],
+                    },
+                    "properties": {
+                        "id": identifier,
+                        "name": row.get("loc_name") or identifier,
+                        "element_type": element_type,
+                        "loading_percent": result.get("loading_percent"),
+                    },
+                }
+            )
+    return {"type": "FeatureCollection", "features": features}

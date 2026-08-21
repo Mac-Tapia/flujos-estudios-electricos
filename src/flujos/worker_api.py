@@ -363,6 +363,25 @@ def results_summary(job_id: str) -> dict[str, Any]:
     }
 
 
+@app.get("/jobs/{job_id}/network.geojson")
+def network_geojson(job_id: str) -> dict[str, Any]:
+    job_dir = _job_dir(job_id)
+    dgs_files = list((job_dir / "inputs").glob("*.dgs"))
+    result_path = job_dir / "study_result.json"
+    if len(dgs_files) != 1 or not result_path.is_file():
+        raise HTTPException(status_code=404, detail="Plano DGS aún no disponible")
+    from flujos.ingestion.consolidator import _read_dgs_ascii
+    from flujos.ingestion.dgs_network_builder import build_dgs_geojson
+
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    pandapower = result.get("solvers", {}).get("pandapower", {})
+    buses = {str(item["bus_id"]): item for item in pandapower.get("buses", [])}
+    lines = {str(item["line_id"]): item for item in pandapower.get("lines", [])}
+    return build_dgs_geojson(
+        _read_dgs_ascii(dgs_files[0]), bus_results=buses, line_results=lines
+    )
+
+
 @app.get("/jobs/{job_id}/artifacts/{filename}")
 def artifact(job_id: str, filename: str) -> FileResponse:
     allowed = {
