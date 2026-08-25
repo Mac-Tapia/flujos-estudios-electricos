@@ -180,6 +180,12 @@ def build_network_model(source: str | Path | dict[str, Any]) -> NetworkModel:
     if not contract.get("ready_for_modules"):
         raise ConsolidationError("El contrato no está listo para módulos")
     datasets = contract.get("datasets", {})
+    if any(name.upper().endswith("::SECTION") for name in datasets) and any(
+        name.upper().endswith("::SOURCE") for name in datasets
+    ):
+        from flujos.ingestion.cyme_network_builder import build_cyme_network_model
+
+        return build_cyme_network_model(contract)
     dgs_lines = next((rows for name, rows in datasets.items() if name.endswith("::ElmLne")), None)
     if dgs_lines is not None:
         from flujos import config
@@ -293,7 +299,19 @@ def network_to_pinn_inputs(model: NetworkModel, *, base_mva: float = 100.0) -> d
     if base_mva <= 0:
         raise ValueError("base_mva must be positive")
     order = {bus.id: index for index, bus in enumerate(model.buses)}
-    ybus = np.zeros((len(order), len(order)), dtype=complex)
+    # Una Ybus densa crece O(n²): 38 639 barras exigirían más de 22 GiB.
+    # Para redes grandes conservamos las mismas admitancias en formato COO,
+    # directamente utilizable por scipy/torch sparse. Los casos pequeños
+    # mantienen el contrato denso histórico.
+    dense = len(order) <= 5_000
+    ybus = np.zeros((len(order), len(order)), dtype=complex) if dense else None
+    sparse_values: dict[tuple[int, int], complex] = {}
+
+    def add_admittance(i: int, j: int, value: complex) -> None:
+        if ybus is not None:
+            ybus[i, j] += value
+        else:
+            sparse_values[(i, j)] = sparse_values.get((i, j), 0j) + value
     for line in model.lines:
         if not line.in_service:
             continue
@@ -304,10 +322,10 @@ def network_to_pinn_inputs(model: NetworkModel, *, base_mva: float = 100.0) -> d
             raise ConsolidationError(f"Impedancia cero en línea {line.id}")
         admittance = 1 / impedance_pu
         i, j = order[line.from_bus], order[line.to_bus]
-        ybus[i, i] += admittance
-        ybus[j, j] += admittance
-        ybus[i, j] -= admittance
-        ybus[j, i] -= admittance
+        add_admittance(i, i, admittance)
+        add_admittance(j, j, admittance)
+        add_admittance(i, j, -admittance)
+        add_admittance(j, i, -admittance)
     for transformer in model.transformers:
         if not transformer.in_service:
             continue
@@ -318,10 +336,10 @@ def network_to_pinn_inputs(model: NetworkModel, *, base_mva: float = 100.0) -> d
             raise ConsolidationError(f"Impedancia cero en transformador {transformer.id}")
         admittance = 1 / impedance
         i, j = order[transformer.hv_bus], order[transformer.lv_bus]
-        ybus[i, i] += admittance
-        ybus[j, j] += admittance
-        ybus[i, j] -= admittance
-        ybus[j, i] -= admittance
+        add_admittance(i, i, admittance)
+        add_admittance(j, j, admittance)
+        add_admittance(i, j, -admittance)
+        add_admittance(j, i, -admittance)
     p = np.zeros(len(order))
     q = np.zeros(len(order))
     for load in model.loads:
@@ -331,12 +349,23 @@ def network_to_pinn_inputs(model: NetworkModel, *, base_mva: float = 100.0) -> d
     for generator in model.generators:
         if generator.in_service:
             p[order[generator.bus]] += generator.p_mw / base_mva
-    return {
+    result = {
         "bus_order": list(order),
         "base_mva": base_mva,
-        "g": ybus.real.tolist(),
-        "b": ybus.imag.tolist(),
         "p_inj": p.tolist(),
         "q_inj": q.tolist(),
         "slack_buses": [grid.bus for grid in model.external_grids],
     }
+    if ybus is not None:
+        result.update({"format": "dense", "g": ybus.real.tolist(), "b": ybus.imag.tolist()})
+    else:
+        entries = sorted(sparse_values.items())
+        result.update({
+            "format": "coo",
+            "shape": [len(order), len(order)],
+            "row": [index[0] for index, _ in entries],
+            "col": [index[1] for index, _ in entries],
+            "g_data": [value.real for _, value in entries],
+            "b_data": [value.imag for _, value in entries],
+        })
+    return result

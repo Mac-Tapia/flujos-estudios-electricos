@@ -373,11 +373,87 @@ def _read_dgs_ascii(path: Path) -> dict[str, list[dict[str, Any]]]:
     return tables
 
 
+def _read_cyme_ascii(path: Path) -> dict[str, list[dict[str, Any]]]:
+    """Lee el formato ASCII seccionado exportado por CYMDIST.
+
+    Las filas ``FORMAT_*`` declaran las columnas de la sección que les sigue.
+    Las secciones administrativas (por ejemplo ``[GENERAL]``) no son tablas de
+    red y se omiten para que nunca puedan confundirse con cargas o líneas.
+    """
+    raw = path.read_bytes()
+    text = None
+    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        raise ConsolidationError(f"No se pudo decodificar el TXT de CYME: {path.name}")
+
+    tables: dict[str, list[dict[str, Any]]] = {}
+    section: str | None = None
+    headers: list[str] = []
+    headers_by_table: dict[str, list[str]] = {}
+    for line_number, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().replace(" ", "_").upper()
+            headers = []
+            continue
+        if line.upper().startswith("FORMAT_") and "=" in line:
+            declaration, values = line.split("=", 1)
+            declared = declaration[7:].strip().replace(" ", "_").upper()
+            # Algunos exportes repiten FORMAT_SECTION dentro de [SECTION].
+            table = declared or section
+            headers = [value.strip() for value in next(csv.reader([values]))]
+            if not table or not headers or any(not header for header in headers):
+                raise ConsolidationError(
+                    f"TXT CYME línea {line_number}: declaración FORMAT inválida"
+                )
+            section = table
+            headers_by_table[table] = headers
+            tables.setdefault(table, [])
+            continue
+        if not headers or section is None:
+            continue
+        # CYMDIST puede intercalar ``FEEDER=...`` dentro de [SECTION] sin
+        # repetir FORMAT_FEEDER. El prefijo selecciona la tabla declarada y no
+        # forma parte del primer valor. Ignorarlo crea falsos tramos kilométricos.
+        marker = re.match(r"^([A-Za-z][A-Za-z _-]*)=(.*)$", line)
+        if marker:
+            declared = marker.group(1).strip().replace(" ", "_").upper()
+            if declared in headers_by_table:
+                section = declared
+                headers = headers_by_table[declared]
+                line = marker.group(2)
+        values = next(csv.reader([line]))
+        if len(values) > len(headers):
+            raise ConsolidationError(
+                f"TXT CYME {section}, línea {line_number}: "
+                f"{len(values)} valores para {len(headers)} columnas"
+            )
+        values.extend([""] * (len(headers) - len(values)))
+        tables[section].append(
+            {header: _clean(value) for header, value in zip(headers, values, strict=True)}
+        )
+    if not tables:
+        raise ConsolidationError(f"TXT CYME sin secciones FORMAT utilizables: {path.name}")
+    return tables
+
+
 def _read_file(path: Path) -> dict[str, list[dict[str, Any]]]:
     suffix = path.suffix.lower()
     if suffix == ".csv":
         return {path.stem: _rows(pd.read_csv(path, sep=None, engine="python"))}
     if suffix == ".txt":
+        prefix = path.read_bytes()[:4096].decode("latin-1", errors="ignore")
+        if re.search(r"(?im)^\s*\[GENERAL\]\s*$", prefix) and re.search(
+            r"(?im)^\s*(?:CYMDIST_VERSION|FORMAT_[^=]+)=", prefix
+        ):
+            return _read_cyme_ascii(path)
         try:
             return {path.stem: _rows(pd.read_csv(path, sep=None, engine="python"))}
         except Exception:

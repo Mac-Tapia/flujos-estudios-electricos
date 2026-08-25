@@ -113,3 +113,39 @@ def test_rejects_different_companies_in_same_batch(tmp_path: Path) -> None:
     )
     with pytest.raises(ConsolidationError, match="empresas distintas"):
         consolidate_inputs([source], tmp_path / "out.json")
+
+
+def test_parses_sectioned_cyme_txt_without_treating_metadata_as_loads(tmp_path: Path) -> None:
+    source = tmp_path / "CARGA_030826.txt"
+    source.write_text(
+        "[GENERAL]\n"
+        "DATE=03/08/2026 10:36:31\n"
+        "CYMDIST_VERSION=4.7\n\n"
+        "[LOADS]\n"
+        "FORMAT_LOADS=SectionID,DeviceNumber,LoadType,Connection,Location\n"
+        "SEC-1,DEV-1,SPOT,0,1\n\n"
+        "[CUSTOMER LOADS]\n"
+        "FORMAT_CUSTOMERLOADS=SectionID,DeviceNumber,Value1,Value2\n"
+        "SEC-1,DEV-1,25.0,4.0\n",
+        encoding="utf-8",
+    )
+
+    model = consolidate_inputs(
+        [source], tmp_path / "out.json", system_id="CYME-1", revision="R1"
+    )
+
+    assert model["datasets"] == {
+        "CARGA_030826::LOADS": [
+            {
+                "SectionID": "SEC-1",
+                "DeviceNumber": "DEV-1",
+                "LoadType": "SPOT",
+                "Connection": "0",
+                "Location": "1",
+            }
+        ],
+        "CARGA_030826::CUSTOMERLOADS": [
+            {"SectionID": "SEC-1", "DeviceNumber": "DEV-1", "Value1": "25.0", "Value2": "4.0"}
+        ],
+    }
+    assert all("line" not in row for rows in model["datasets"].values() for row in rows)

@@ -60,3 +60,29 @@ def test_dgs_geojson_preserves_exported_route_and_normative_status() -> None:
     assert line["properties"]["geometry_source"] == "DGS_GPScoords_MATRIX"
     assert line["properties"]["routing_status"] == "dgs_georeferenced_route"
     assert line["properties"]["compliance_status"] == "violation"
+
+
+def test_dgs_geojson_preserves_transformer_and_converter_classes() -> None:
+    tables = {
+        "ElmTerm": [
+            {"FID": "HV", "GPSlat": "-3.75", "GPSlon": "-73.25", "uknom": "60"},
+            {"FID": "MV", "GPSlat": "-3.76", "GPSlon": "-73.24", "uknom": "22.9"},
+            {"FID": "DC", "GPSlat": "-3.77", "GPSlon": "-73.23", "uknom": "1.5"},
+        ],
+        "StaCubic": [
+            {"obj_id": "TR1", "fold_id": "HV"},
+            {"obj_id": "TR1", "fold_id": "MV"},
+            {"obj_id": "VSC1", "fold_id": "MV"},
+            {"obj_id": "VSC1", "fold_id": "DC"},
+        ],
+        "ElmTr2": [{"FID": "TR1", "loc_name": "Transformador"}],
+        "ElmVsc": [{"FID": "VSC1", "loc_name": "Conversor"}],
+    }
+
+    geojson = build_dgs_geojson(tables)
+
+    equipment = {item["properties"]["id"]: item for item in geojson["features"]}
+    assert equipment["TR1"]["properties"]["element_type"] == "transformer"
+    assert equipment["TR1"]["properties"]["source_class"] == "ElmTr2"
+    assert equipment["VSC1"]["properties"]["element_type"] == "converter"
+    assert equipment["VSC1"]["geometry"]["type"] == "LineString"

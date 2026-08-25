@@ -271,7 +271,16 @@ def build_dgs_geojson(
                 },
             }
         )
-    for class_name, element_type in (("ElmLne", "line"), ("ElmTr2", "transformer")):
+    # La geometría es una representación del mismo objeto eléctrico, no una
+    # línea sustituta: transformadores y convertidores conservan su clase para
+    # que el unifilar dibuje el símbolo correspondiente sobre sus terminales.
+    for class_name, element_type in (
+        ("ElmLne", "line"),
+        ("ElmTr2", "transformer"),
+        ("ElmTr3", "transformer_3w"),
+        ("ElmTr4", "transformer_4w"),
+        ("ElmVsc", "converter"),
+    ):
         for row in tables.get(class_name) or []:
             identifier = str(row.get("FID") or "")
             connected = list(
@@ -281,7 +290,8 @@ def build_dgs_geojson(
                     if item in representative and representative[item] in coordinates
                 )
             )
-            if len(connected) != 2:
+            expected_terminals = {"ElmTr3": 3, "ElmTr4": 4}.get(class_name, 2)
+            if len(connected) != expected_terminals:
                 continue
             result = (line_results or {}).get(identifier, {})
             loading = result.get("loading_percent")
@@ -293,10 +303,7 @@ def build_dgs_geojson(
                 compliance = "preventive"
             else:
                 compliance = "compliant"
-            route_coordinates = [
-                list(coordinates[connected[0]]),
-                list(coordinates[connected[1]]),
-            ]
+            route_coordinates = [list(coordinates[terminal]) for terminal in connected]
             geometry_source = "electrical_endpoints"
             matrix_id = str(row.get("GPScoords:MATRIX") or "")
             matrix_route = [
@@ -329,6 +336,13 @@ def build_dgs_geojson(
                         "element_type": element_type,
                         "from_bus": connected[0],
                         "to_bus": connected[1],
+                        "third_bus": connected[2] if len(connected) == 3 else None,
+                        "source_class": class_name,
+                        "winding_count": expected_terminals if class_name.startswith("ElmTr") else None,
+                        "compensation_winding": bool(
+                            class_name in {"ElmTr3", "ElmTr4"}
+                            and str(row.get("compensation_winding") or row.get("is_compensation") or "0") == "1"
+                        ),
                         "loading_percent": loading,
                         "compliance_status": compliance,
                         "norm_loading_max_percent": loading_max,

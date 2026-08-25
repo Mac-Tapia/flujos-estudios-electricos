@@ -34,6 +34,8 @@ dependencies = [
   "uvicorn[standard]>=0.30,<1",
   "python-multipart>=0.0.20,<1",
   "reportlab>=5.0,<6",
+  "pydantic>=2.7,<3",
+  "pandera>=0.20,<1",
 ]
 
 [project.optional-dependencies]
@@ -55,6 +57,29 @@ gis = [
   "networkx>=3.2",
   "osmnx>=2.0",
   "folium>=0.16",
+]
+access = [
+  "pyodbc>=5.1,<6",
+]
+studies = [
+  "dss-python>=0.15,<1",
+  "pypsa>=0.35,<2",
+  "salib>=1.5,<2",
+  "cvxpy>=1.5,<2",
+  "highspy>=1.8,<2",
+  "pulp>=2.9,<4",
+  "matplotlib>=3.9,<4",
+  "plotly>=5.24,<7",
+  "pyarrow>=17,<24",
+  "xlsxwriter>=3.2,<4",
+]
+all = [
+  "scikit-learn>=1.3", "torch>=2.0",
+  "geopandas>=0.14", "fiona>=1.9", "pyogrio>=0.7", "shapely>=2.0",
+  "networkx>=3.2", "osmnx>=2.0", "folium>=0.16", "pyodbc>=5.1,<6",
+  "dss-python>=0.15,<1", "pypsa>=0.35,<2", "salib>=1.5,<2",
+  "cvxpy>=1.5,<2", "highspy>=1.8,<2", "pulp>=2.9,<4",
+  "matplotlib>=3.9,<4", "plotly>=5.24,<7", "pyarrow>=17,<24", "xlsxwriter>=3.2,<4",
 ]
 dev = [
   "pytest>=7.4",

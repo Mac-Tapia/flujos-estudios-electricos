@@ -28,7 +28,7 @@ if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
 }
 
 Write-Host "[2/6] Instalando dependencias Python..." -ForegroundColor Cyan
-$EditableTarget = "${ProjectRoot}[ml,dev,gis]"
+$EditableTarget = "${ProjectRoot}[all,dev]"
 & $Python -m pip install -e $EditableTarget
 if ($LASTEXITCODE -ne 0) { throw "Falló la instalación de dependencias Python" }
 

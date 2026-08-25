@@ -15,6 +15,7 @@ from flujos.solvers import (
     ValidationTolerance,
     compare_power_flows,
 )
+from flujos.solvers.base import PowerFlowResult
 
 
 def run_open_pipeline(
@@ -27,7 +28,16 @@ def run_open_pipeline(
     """Ejecuta dos solvers abiertos y guarda resultados neutrales auditables."""
     model = build_network_model(unified_model)
     pandapower = PandapowerSolver().solve_power_flow(model)
-    gridlabd = GridlabdSolver(executable=gridlabd_executable).solve_power_flow(model)
+    if len(model.buses) > 10_000:
+        gridlabd = PowerFlowResult(
+            solver="gridlab-d",
+            converged=False,
+            buses=(),
+            lines=(),
+            metadata={"status": "deferred", "reason": "large_network_over_10000_buses"},
+        )
+    else:
+        gridlabd = GridlabdSolver(executable=gridlabd_executable).solve_power_flow(model)
     validation = compare_power_flows(
         pandapower,
         gridlabd,
