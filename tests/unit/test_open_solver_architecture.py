@@ -21,6 +21,7 @@ from flujos.solvers import (
     NetworkModel,
     PandapowerSolver,
     PowerFlowResult,
+    Transformer,
     ValidationTolerance,
     compare_power_flows,
     powerfactory_result_to_neutral,
@@ -59,6 +60,23 @@ def test_gridlabd_backend_solves_real_three_phase_power_flow():
     assert len(result.buses) == 2
     assert 0.9 < result.buses[1].voltage_pu < 1.0
     assert result.metadata["model_scope"].startswith("balanced ABCN")
+
+
+def test_gridlabd_accepts_zero_loss_and_parallel_transformers():
+    model = NetworkModel(
+        name="parallel_transformers",
+        buses=(Bus("hv", 10.0), Bus("lv", 0.4)),
+        transformers=(
+            Transformer("T1", "hv", "lv", 0.63, 4.0, 0.0),
+            Transformer("T2", "hv", "lv", 0.63, 4.0, 0.0),
+        ),
+        loads=(Load("load", "lv", 0.01, 0.002),),
+        external_grids=(ExternalGrid("hv"),),
+    )
+    result = GridlabdSolver(timeout_seconds=30).solve_power_flow(model)
+    assert result.converged is True
+    assert result.metadata["parallel_transformers_reduced"] == "1"
+    assert result.metadata["transformer_resistance_floor_pu"] == "1e-09"
 
 
 def test_pandapower_and_gridlabd_agree_on_two_bus_voltage():

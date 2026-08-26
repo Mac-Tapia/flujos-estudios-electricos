@@ -7,9 +7,10 @@ import math
 import shutil
 import subprocess
 import tempfile
+from collections import defaultdict
 from pathlib import Path
 
-from flujos.solvers.base import BusResult, NetworkModel, PowerFlowResult
+from flujos.solvers.base import BusResult, NetworkModel, PowerFlowResult, Transformer
 
 
 class GridlabdUnavailableError(RuntimeError):
@@ -39,6 +40,7 @@ class GridlabdSolver:
     """Genera un GLM sin interpolar identificadores externos y ejecuta GridLAB-D."""
 
     name = "gridlab-d"
+    _MIN_TRANSFORMER_RESISTANCE_PU = 1e-9
 
     def __init__(self, *, executable: str = "gridlabd", timeout_seconds: int = 60) -> None:
         if timeout_seconds <= 0:
@@ -78,39 +80,71 @@ class GridlabdSolver:
                     ]
                 )
             lines.append("object node { " + " ".join(props) + " };")
-        for index, line in enumerate(model.lines):
+        parallel_lines: dict[tuple[str, str], list[complex]] = defaultdict(list)
+        for line in model.lines:
+            if not line.in_service:
+                continue
+            key = (
+                (line.from_bus, line.to_bus)
+                if line.from_bus <= line.to_bus
+                else (line.to_bus, line.from_bus)
+            )
+            parallel_lines[key].append(
+                complex(line.r_ohm_per_km, line.x_ohm_per_km) * line.length_km
+            )
+        for index, ((from_bus, to_bus), impedances) in enumerate(parallel_lines.items()):
             cfg = f"line_cfg_{index}"
-            z = complex(line.r_ohm_per_km, line.x_ohm_per_km)
+            # GridLAB-D NR no admite ramas paralelas entre el mismo par de
+            # nodos. Se usa su impedancia equivalente sólo en el GLM temporal.
+            z = 1 / sum(1 / value for value in impedances if abs(value) > 0)
             z_text = _complex_glm(z.real, z.imag)
             lines.append(
                 "object line_configuration { "
                 f"name {cfg}; z11 {z_text} ohm/km; z22 {z_text} ohm/km; "
                 f"z33 {z_text} ohm/km; }};"
             )
-            status = "CLOSED" if line.in_service else "OPEN"
             lines.append(
                 "object overhead_line { "
-                f"name line_{index}; from {names[line.from_bus]}; to {names[line.to_bus]}; "
-                f"phases ABCN; length {line.length_km:.12g} km; configuration {cfg}; "
-                f"status {status}; }};"
+                f"name line_{index}; from {names[from_bus]}; to {names[to_bus]}; "
+                f"phases ABCN; length 1 km; configuration {cfg}; status CLOSED; }};"
             )
-        for index, transformer in enumerate(model.transformers):
-            hv = next(bus.nominal_kv for bus in model.buses if bus.id == transformer.hv_bus)
-            lv = next(bus.nominal_kv for bus in model.buses if bus.id == transformer.lv_bus)
-            resistance = transformer.vkr_percent / 100.0
-            reactance = math.sqrt(max((transformer.vk_percent / 100.0) ** 2 - resistance**2, 0.0))
-            status = "CLOSED" if transformer.in_service else "OPEN"
+        parallel_transformers: dict[tuple[str, str], list[Transformer]] = defaultdict(list)
+        for transformer in model.transformers:
+            if transformer.in_service:
+                parallel_transformers[(transformer.hv_bus, transformer.lv_bus)].append(transformer)
+        for index, ((hv_bus, lv_bus), transformers) in enumerate(
+            parallel_transformers.items()
+        ):
+            hv = next(bus.nominal_kv for bus in model.buses if bus.id == hv_bus)
+            lv = next(bus.nominal_kv for bus in model.buses if bus.id == lv_bus)
+            total_rating = sum(item.sn_mva for item in transformers)
+            admittance = 0j
+            for item in transformers:
+                raw_resistance = item.vkr_percent / 100.0
+                raw_reactance = math.sqrt(
+                    max((item.vk_percent / 100.0) ** 2 - raw_resistance**2, 0.0)
+                )
+                admittance += item.sn_mva / complex(
+                    max(raw_resistance, self._MIN_TRANSFORMER_RESISTANCE_PU),
+                    raw_reactance,
+                )
+            equivalent = total_rating / admittance
+            # GridLAB-D 5.3 rechaza resistance=0 en transformer_configuration
+            # pese a describirla como no negativa. El piso existe únicamente en
+            # el GLM temporal; no modifica el modelo ni el valor DGS de origen.
+            resistance = max(equivalent.real, self._MIN_TRANSFORMER_RESISTANCE_PU)
+            reactance = max(equivalent.imag, 0.0)
             lines.append(
                 "object transformer_configuration { "
                 f"name transformer_cfg_{index}; connect_type WYE_WYE; "
                 f"primary_voltage {hv * 1000:.12g} V; secondary_voltage {lv * 1000:.12g} V; "
-                f"power_rating {transformer.sn_mva * 1_000_000:.12g} VA; "
+                f"power_rating {total_rating * 1_000_000:.12g} VA; "
                 f"resistance {resistance:.12g}; reactance {reactance:.12g}; }};"
             )
             lines.append(
                 "object transformer { "
-                f"name transformer_{index}; from {names[transformer.hv_bus]}; "
-                f"to {names[transformer.lv_bus]}; phases ABCN; status {status}; "
+                f"name transformer_{index}; from {names[hv_bus]}; "
+                f"to {names[lv_bus]}; phases ABCN; status CLOSED; "
                 f"configuration transformer_cfg_{index}; }};"
             )
         for index, load in enumerate(model.loads):
@@ -191,6 +225,29 @@ class GridlabdSolver:
                 lines=(),
                 metadata={
                     "version": version,
-                    "model_scope": "balanced ABCN; no transformers/regulators yet",
+                    "model_scope": "balanced ABCN; transformers; no regulators",
+                    "parallel_lines_reduced": str(
+                        sum(item.in_service for item in model.lines)
+                        - len(
+                            {
+                                tuple(sorted((item.from_bus, item.to_bus)))
+                                for item in model.lines
+                                if item.in_service
+                            }
+                        )
+                    ),
+                    "parallel_transformers_reduced": str(
+                        sum(item.in_service for item in model.transformers)
+                        - len(
+                            {
+                                (item.hv_bus, item.lv_bus)
+                                for item in model.transformers
+                                if item.in_service
+                            }
+                        )
+                    ),
+                    "transformer_resistance_floor_pu": str(
+                        self._MIN_TRANSFORMER_RESISTANCE_PU
+                    ),
                 },
             )

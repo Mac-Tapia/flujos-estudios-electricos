@@ -28,14 +28,14 @@ if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
 }
 
 Write-Host "[2/6] Instalando dependencias Python..." -ForegroundColor Cyan
-$EditableTarget = "${ProjectRoot}[ml,dev]"
+$EditableTarget = "${ProjectRoot}[all,dev]"
 & $Python -m pip install -e $EditableTarget
 if ($LASTEXITCODE -ne 0) { throw "Falló la instalación de dependencias Python" }
 
 Write-Host "[3/6] Verificando dependencias Python..." -ForegroundColor Cyan
 & $Python -m pip check
 if ($LASTEXITCODE -ne 0) { throw "pip check detectó dependencias incompatibles" }
-& $Python -c "import pandas,numpy,scipy,openpyxl,xlrd,yaml,dotenv,pandapower,sklearn,torch,fastapi,uvicorn,multipart; print('Dependencias Python y trabajador API: OK')"
+& $Python -c "import pandas,numpy,scipy,openpyxl,xlrd,yaml,dotenv,pandapower,sklearn,torch,fastapi,uvicorn,multipart,geopandas,fiona,pyogrio,shapely,networkx,osmnx,folium; print('Dependencias Python, GIS y trabajador API: OK')"
 if ($LASTEXITCODE -ne 0) { throw "Falló la importación de una dependencia Python" }
 
 Write-Host "[4/6] Verificando GridLAB-D..." -ForegroundColor Cyan
@@ -78,8 +78,23 @@ function Start-ComputeWorker {
     try {
         $Health = Invoke-RestMethod -Uri $HealthUrl -TimeoutSec 2
         if ($Health.status -eq "ok" -and $Health.service -eq "flujos-worker") {
-            Write-Host "Trabajador de cálculo ya activo en http://127.0.0.1:8765" -ForegroundColor Yellow
-            return
+            $LatestSource = Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "src\flujos") -Filter "*.py" -Recurse |
+                Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            $WorkerCurrent = $Health.pythonExecutable -eq $Python -and $Health.startedAt -and `
+                ([DateTimeOffset]::Parse($Health.startedAt).UtcDateTime -ge $LatestSource.LastWriteTimeUtc)
+            if ($WorkerCurrent) {
+                Write-Host "Trabajador de cálculo ya activo y actualizado en http://127.0.0.1:8765" -ForegroundColor Yellow
+                return
+            }
+            Write-Host "Reiniciando trabajador obsoleto o iniciado fuera de .venv..." -ForegroundColor Yellow
+            $WorkerPid = if ($Health.processId) { [int]$Health.processId } else {
+                (Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue |
+                    Select-Object -First 1).OwningProcess
+            }
+            if ($WorkerPid) {
+                Stop-Process -Id $WorkerPid -Force -ErrorAction Stop
+                Start-Sleep -Milliseconds 500
+            }
         }
     }
     catch { }
@@ -101,12 +116,23 @@ function Start-ComputeWorker {
 
 $ResolvedInput = Join-Path $ProjectRoot $InputDirectory
 $SupportedExtensions = @(".csv", ".txt", ".xls", ".xlsx", ".json", ".geojson", ".xml", ".dgs", ".gpkg", ".zip")
+$InputDirectoryExists = Test-Path -LiteralPath $ResolvedInput -PathType Container
 $InputFiles = @(
-    Get-ChildItem -LiteralPath $ResolvedInput -File -ErrorAction SilentlyContinue |
-        Where-Object { $SupportedExtensions -contains $_.Extension.ToLowerInvariant() }
+    if ($InputDirectoryExists) {
+        Get-ChildItem -LiteralPath $ResolvedInput -File -ErrorAction SilentlyContinue |
+            Where-Object { $SupportedExtensions -contains $_.Extension.ToLowerInvariant() }
+    }
 )
 
-if (-not $Batch -and $InputFiles.Count -eq 0) {
+if ($InputFiles.Count -eq 0 -and $Batch) {
+    Write-Host "[AVISO] No hay archivos de entrada para ejecutar en modo lote." -ForegroundColor Yellow
+    Write-Host "Coloque archivos compatibles en: $ResolvedInput" -ForegroundColor Yellow
+    Write-Host "Formatos del flujo automático: $($SupportedExtensions -join ', ')" -ForegroundColor Yellow
+    Write-Host "Para abrir la interfaz de carga ejecute: .\run.ps1" -ForegroundColor Cyan
+    exit 0
+}
+
+if ($InputFiles.Count -eq 0) {
     Start-ComputeWorker
     $PackageJson = Join-Path $WebDirectory "package.json"
     if (-not (Test-Path -LiteralPath $PackageJson -PathType Leaf)) {

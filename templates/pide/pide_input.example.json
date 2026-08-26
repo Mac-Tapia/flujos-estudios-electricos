@@ -1,0 +1,17 @@
+{
+  "company": "EMPRESA",
+  "base_year": 2026,
+  "systems": [{"code": "S1", "name": "Sistema 1", "sector": 2}],
+  "market_history": [],
+  "load_points": [],
+  "asset_inventory": [],
+  "study_results": {},
+  "long_term_alternatives": [],
+  "projects": [],
+  "available_budget_by_year": {"4": 0, "5": 0, "6": 0, "7": 0},
+  "discount_rate": null,
+  "currency": null,
+  "cost_base_year": null,
+  "cost_sources": [],
+  "responsible": ""
+}

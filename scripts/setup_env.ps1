@@ -4,17 +4,16 @@
 
 .DESCRIPTION
   PowerFactory exige una versión de Python compatible (3.8–3.12).
-  No usa el Python 3.14 del sistema. Instala requirements-dev.txt y el paquete editable.
+  No usa el Python 3.14 del sistema. Instala el paquete abierto completo,
+  herramientas de desarrollo y el proyecto editable.
 
 .EXAMPLE
   .\scripts\setup_env.ps1
-  .\scripts\setup_env.ps1 -WithMl
   .\scripts\setup_env.ps1 -PythonVersion 3.10
 #>
 [CmdletBinding()]
 param(
     [string]$PythonVersion = "3.11",
-    [switch]$WithMl,
     [switch]$Force
 )
 
@@ -78,16 +77,13 @@ $pythonVenv = Join-Path $venvPath "Scripts\python.exe"
 Write-Host "==> Upgrading pip"
 & $pythonVenv -m pip install --upgrade pip
 
-Write-Host "==> Installing requirements-dev.txt"
+Write-Host "==> Installing requirements-all.txt"
+& $pip install -r (Join-Path $Root "requirements-all.txt")
+Write-Host "==> Installing development tools"
 & $pip install -r (Join-Path $Root "requirements-dev.txt")
 
-if ($WithMl) {
-    Write-Host "==> Installing requirements-ml.txt"
-    & $pip install -r (Join-Path $Root "requirements-ml.txt")
-}
-
 Write-Host "==> Installing package editable (src layout)"
-& $pip install -e "$Root"
+& $pip install -e "${Root}[all,dev]"
 
 if (-not (Test-Path (Join-Path $Root ".env"))) {
     Copy-Item (Join-Path $Root ".env.example") (Join-Path $Root ".env")

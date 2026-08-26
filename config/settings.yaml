@@ -77,6 +77,60 @@ connection_assessment:
   lead_time_years: 0
   note: "Nueva carga CSV → PF → estudios → clasificación de proyectos PIDE (distribución); PIT vía investment_plans para transmisión"
 
+dgs_import:
+  complete_empty_type_only: true
+  type_defaults_by_voltage:
+    "0.4": "NAYY 0.6/1kV 4x150"
+    "10": "OHL 30 kV Al"
+    "30": "OHL 30 kV Al"
+  unknown_voltage_default: "NAYY 0.6/1kV 4x150"
+  mark_completed_values_as_inferred: true
+
+pide:
+  long_term_horizon_years: 20
+  long_term_alternative_years: [4, 8, 12, 16, 20]
+  detailed_plan_years: [4, 5, 6, 7]
+  economic_life_years: 30
+  density_cell_sizes_m: [1000, 500, 250]
+  public_lighting_load_factor: 0.5
+  public_lighting_coincidence_factor: 1.0
+  priority_method: "15.2"
+  complementary_weights: null  # Art. 15.3: deben ser declarados expresamente por el usuario
+  require_human_review: true
+
+recloser_siting:
+  max_devices: 5
+  allowed_voltage_kv: [10, 13.2, 22.9, 33]
+  coordination_margin_s: 0.20
+  switching_time_s: 30
+  exhaustive_candidate_limit: 18
+  random_seed: 42
+  objectives:
+    saidi: 0.30
+    saifi: 0.20
+    ens: 0.25
+    cost: 0.25
+  require_coordination: true
+  require_interrupting_capacity: true
+
+voltage_regulator_siting:
+  max_devices: 5
+  voltage_target_pu: 1.0
+  voltage_band_pu: 0.02
+  tap_range_pct: 10
+  tap_step_pct: 0.625
+  max_tap_operations_year: 100000
+  exhaustive_candidate_limit: 18
+  random_seed: 42
+  objectives:
+    voltage_deviation: 0.35
+    losses: 0.20
+    cost: 0.25
+    tap_operations: 0.20
+  require_time_series: true
+  require_reverse_flow_check: true
+  require_volt_var_coordination: true
+
 export:
   excel: true
   csv: true

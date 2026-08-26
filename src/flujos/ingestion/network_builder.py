@@ -20,9 +20,9 @@ from flujos.solvers.base import (
 )
 
 ALIASES: dict[str, tuple[str, ...]] = {
-    "id": ("id", "name", "nombre", "element_id", "codigo"),
+    "id": ("id", "fid", "name", "nombre", "element_id", "codigo"),
     "bus": ("bus", "bus_id", "node", "nodo", "terminal"),
-    "nominal_kv": ("nominal_kv", "vn_kv", "kv", "tension_kv", "voltaje_kv"),
+    "nominal_kv": ("nominal_kv", "vn_kv", "uknom", "kv", "tension_kv", "voltaje_kv"),
     "from_bus": ("from_bus", "from", "bus_from", "nodo_origen", "desde"),
     "to_bus": ("to_bus", "to", "bus_to", "nodo_destino", "hasta"),
     "length_km": ("length_km", "longitud_km", "len_km", "length"),
@@ -69,7 +69,7 @@ def _float(row: dict[str, Any], field: str, dataset: str, default: float | None 
     if value is None:
         raise ConsolidationError(f"{dataset}: falta campo numérico {field}")
     try:
-        return float(value)
+        return float(str(value).replace(",", "."))
     except (TypeError, ValueError) as exc:
         raise ConsolidationError(f"{dataset}: {field} no numérico: {value!r}") from exc
 
@@ -90,6 +90,16 @@ def _bool(row: dict[str, Any], field: str, default: bool = True) -> bool:
 
 def _kind(name: str, rows: list[dict[str, Any]]) -> str | None:
     label = name.lower()
+    if "elmterm" in label:
+        return "bus"
+    if "elmlne" in label and "elmlnesec" not in label:
+        return "line"
+    if "elmlod" in label:
+        return "load"
+    if "elmtr2" in label:
+        return "transformer"
+    if "elmxnet" in label:
+        return "external_grid"
     if any(token in label for token in ("bus", "barr", "node", "nodo", "terminal")):
         return "bus"
     if any(token in label for token in ("line", "línea", "linea", "branch", "tramo")):
@@ -169,6 +179,33 @@ def build_network_model(source: str | Path | dict[str, Any]) -> NetworkModel:
     contract = load_unified_model(source) if not isinstance(source, dict) else source
     if not contract.get("ready_for_modules"):
         raise ConsolidationError("El contrato no está listo para módulos")
+    datasets = contract.get("datasets", {})
+    if any(name.upper().endswith("::SECTION") for name in datasets) and any(
+        name.upper().endswith("::SOURCE") for name in datasets
+    ):
+        from flujos.ingestion.cyme_network_builder import build_cyme_network_model
+
+        return build_cyme_network_model(contract)
+    dgs_lines = next((rows for name, rows in datasets.items() if name.endswith("::ElmLne")), None)
+    if dgs_lines is not None:
+        from flujos import config
+        from flujos.ingestion.dgs_network_builder import build_dgs_network_model
+        from flujos.ingestion.dgs_type_resolver import complete_empty_dgs_line_types
+
+        class_tables: dict[str, list[dict[str, Any]]] = {}
+        for dataset_name, rows in datasets.items():
+            class_name = dataset_name.rsplit("::", 1)[-1]
+            class_tables.setdefault(class_name, []).extend(rows)
+        settings = config.study_section("dgs_import")
+        if settings.get("complete_empty_type_only", True):
+            complete_empty_dgs_line_types(
+                class_tables,
+                defaults_by_voltage=settings.get("type_defaults_by_voltage") or {},
+                unknown_voltage_default=settings.get("unknown_voltage_default"),
+            )
+        return build_dgs_network_model(
+            class_tables, name=str(contract.get("system_id") or "DGS network")
+        )
     typed = _typed_rows(contract.get("datasets", {}))
     buses = tuple(
         Bus(str(_required(row, "id", name)), _float(row, "nominal_kv", name))
@@ -262,7 +299,19 @@ def network_to_pinn_inputs(model: NetworkModel, *, base_mva: float = 100.0) -> d
     if base_mva <= 0:
         raise ValueError("base_mva must be positive")
     order = {bus.id: index for index, bus in enumerate(model.buses)}
-    ybus = np.zeros((len(order), len(order)), dtype=complex)
+    # Una Ybus densa crece O(n²): 38 639 barras exigirían más de 22 GiB.
+    # Para redes grandes conservamos las mismas admitancias en formato COO,
+    # directamente utilizable por scipy/torch sparse. Los casos pequeños
+    # mantienen el contrato denso histórico.
+    dense = len(order) <= 5_000
+    ybus = np.zeros((len(order), len(order)), dtype=complex) if dense else None
+    sparse_values: dict[tuple[int, int], complex] = {}
+
+    def add_admittance(i: int, j: int, value: complex) -> None:
+        if ybus is not None:
+            ybus[i, j] += value
+        else:
+            sparse_values[(i, j)] = sparse_values.get((i, j), 0j) + value
     for line in model.lines:
         if not line.in_service:
             continue
@@ -273,10 +322,10 @@ def network_to_pinn_inputs(model: NetworkModel, *, base_mva: float = 100.0) -> d
             raise ConsolidationError(f"Impedancia cero en línea {line.id}")
         admittance = 1 / impedance_pu
         i, j = order[line.from_bus], order[line.to_bus]
-        ybus[i, i] += admittance
-        ybus[j, j] += admittance
-        ybus[i, j] -= admittance
-        ybus[j, i] -= admittance
+        add_admittance(i, i, admittance)
+        add_admittance(j, j, admittance)
+        add_admittance(i, j, -admittance)
+        add_admittance(j, i, -admittance)
     for transformer in model.transformers:
         if not transformer.in_service:
             continue
@@ -287,10 +336,10 @@ def network_to_pinn_inputs(model: NetworkModel, *, base_mva: float = 100.0) -> d
             raise ConsolidationError(f"Impedancia cero en transformador {transformer.id}")
         admittance = 1 / impedance
         i, j = order[transformer.hv_bus], order[transformer.lv_bus]
-        ybus[i, i] += admittance
-        ybus[j, j] += admittance
-        ybus[i, j] -= admittance
-        ybus[j, i] -= admittance
+        add_admittance(i, i, admittance)
+        add_admittance(j, j, admittance)
+        add_admittance(i, j, -admittance)
+        add_admittance(j, i, -admittance)
     p = np.zeros(len(order))
     q = np.zeros(len(order))
     for load in model.loads:
@@ -300,12 +349,23 @@ def network_to_pinn_inputs(model: NetworkModel, *, base_mva: float = 100.0) -> d
     for generator in model.generators:
         if generator.in_service:
             p[order[generator.bus]] += generator.p_mw / base_mva
-    return {
+    result = {
         "bus_order": list(order),
         "base_mva": base_mva,
-        "g": ybus.real.tolist(),
-        "b": ybus.imag.tolist(),
         "p_inj": p.tolist(),
         "q_inj": q.tolist(),
         "slack_buses": [grid.bus for grid in model.external_grids],
     }
+    if ybus is not None:
+        result.update({"format": "dense", "g": ybus.real.tolist(), "b": ybus.imag.tolist()})
+    else:
+        entries = sorted(sparse_values.items())
+        result.update({
+            "format": "coo",
+            "shape": [len(order), len(order)],
+            "row": [index[0] for index, _ in entries],
+            "col": [index[1] for index, _ in entries],
+            "g_data": [value.real for _, value in entries],
+            "b_data": [value.imag for _, value in entries],
+        })
+    return result

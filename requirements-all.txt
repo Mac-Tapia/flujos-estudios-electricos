@@ -1,0 +1,6 @@
+# Instalación completa: runtime, GIS, ML y estudios abiertos.
+-r requirements.txt
+-r requirements-ml.txt
+
+# GridLAB-D y OpenModelica son ejecutables externos, no paquetes pip.
+# run.ps1/doctor verifica su presencia por separado.

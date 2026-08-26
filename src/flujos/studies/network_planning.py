@@ -172,3 +172,10 @@ def run(bridge: PowerFactoryBridge) -> dict[str, Any]:
         "records_missing": max(0, len(records) - records_with_loading),
     }
     return result
+
+
+def run_integrated(*args: Any, **kwargs: Any) -> Any:
+    """Entrada al orquestador nuevo; ``run`` conserva el cribado legado."""
+    from flujos.planning.integrated import run_integrated_planning
+
+    return run_integrated_planning(*args, **kwargs)

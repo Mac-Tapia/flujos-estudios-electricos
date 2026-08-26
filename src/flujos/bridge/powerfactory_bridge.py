@@ -952,6 +952,23 @@ class PowerFactoryBridge:
             self.restore_original_case()
         return consolidated
 
+    def run_recloser_siting(self, **kwargs: Any) -> dict[str, Any]:
+        """Optimiza candidatos ya simulados; no materializa equipos sin aprobación."""
+        from flujos.studies.recloser_siting import optimize_reclosers
+
+        return optimize_reclosers(**kwargs)
+
+    def run_voltage_regulator_siting(self, **kwargs: Any) -> dict[str, Any]:
+        """Optimiza candidatos temporales validados en todos los escenarios."""
+        from flujos.studies.voltage_regulator_siting import optimize_voltage_regulators
+
+        return optimize_voltage_regulators(**kwargs)
+
+    def run_integrated_network_planning(self, *args: Any, **kwargs: Any) -> Any:
+        from flujos.planning.integrated import run_integrated_planning
+
+        return run_integrated_planning(*args, **kwargs)
+
 
 # ------------------------------------------------------------------ module-level API (requisito)
 def connect(*, show_gui: bool | None = None) -> PowerFactoryBridge:
@@ -998,3 +1015,15 @@ def run_substation_siting(bridge: PowerFactoryBridge) -> dict[str, Any]:
 
 def run_load_transfer(bridge: PowerFactoryBridge) -> dict[str, Any]:
     return bridge.run_load_transfer()
+
+
+def run_recloser_siting(bridge: PowerFactoryBridge, **kwargs: Any) -> dict[str, Any]:
+    return bridge.run_recloser_siting(**kwargs)
+
+
+def run_voltage_regulator_siting(bridge: PowerFactoryBridge, **kwargs: Any) -> dict[str, Any]:
+    return bridge.run_voltage_regulator_siting(**kwargs)
+
+
+def run_integrated_network_planning(bridge: PowerFactoryBridge, *args: Any, **kwargs: Any) -> Any:
+    return bridge.run_integrated_network_planning(*args, **kwargs)

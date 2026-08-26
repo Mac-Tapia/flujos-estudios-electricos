@@ -43,11 +43,12 @@ Modelo de integración PowerFactory: `MV Distribution Network`, base de usuario
 ### Solver abierto y PINN/GNN
 
 El núcleo admite un modelo eléctrico neutral, pandapower y GridLAB-D para flujo
-AC y validación cruzada. GridLAB-D se ejecuta como proceso aislado; instale el
-extra pandapower con:
+AC y validación cruzada. Para instalar todas las capacidades Python abiertas:
 
 ```powershell
-pip install -e ".[open-grid]"
+pip install -r requirements-all.txt
+# equivalente editable:
+pip install -e ".[all,dev]"
 ```
 
 La pérdida physics-informed combina error supervisado y residuos AC de
@@ -116,8 +117,8 @@ flujos/
 
 ## Requisitos
 
-- Windows con DIgSILENT PowerFactory instalado
-- Python **3.11–3.12** (64-bit), preferido **3.11** — debe coincidir con los bindings de PowerFactory
+- Windows, Linux o macOS; PowerFactory es únicamente un conector legado opcional
+- Python **3.11–3.12** (64-bit), preferido **3.11**
 - Entorno aislado del proyecto (`.venv` o conda `flujos`)
 
 ## Entorno de trabajo e instalación
@@ -125,8 +126,9 @@ flujos/
 | Archivo | Uso |
 |---------|-----|
 | `requirements.txt` | Dependencias runtime |
+| `requirements-all.txt` | Runtime + GIS + ML + optimización + OpenDSS + acceso ODBC |
 | `requirements-dev.txt` | Runtime + pytest / ruff / mypy |
-| `requirements-ml.txt` | Runtime + scikit-learn / torch (capa de decisión) |
+| `requirements-ml.txt` | scikit-learn / torch (incluido por `requirements-all.txt`) |
 | `environment.yml` | Entorno Conda `flujos` (Python 3.11) |
 | `scripts/setup_env.ps1` | Crea `.venv` e instala requirements |
 | `.python-version` | Marca 3.11 como versión del proyecto |
@@ -135,8 +137,6 @@ flujos/
 
 ```powershell
 .\scripts\setup_env.ps1
-# con extras ML:
-.\scripts\setup_env.ps1 -WithMl
 
 .\.venv\Scripts\Activate.ps1
 python scripts\detect_powerfactory.py
@@ -192,8 +192,9 @@ Manual equivalente:
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
+pip install -r requirements-all.txt
 pip install -r requirements-dev.txt
-pip install -e .
+pip install -e ".[all,dev]"
 copy .env.example .env
 ```
 

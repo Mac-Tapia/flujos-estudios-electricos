@@ -1,4 +1,3 @@
-# Optional decision-layer extras (install: pip install -r requirements-ml.txt)
--r requirements.txt
+# ML/PINN/GNN (requirements-all.txt incorpora primero el runtime)
 scikit-learn>=1.3
 torch>=2.0
