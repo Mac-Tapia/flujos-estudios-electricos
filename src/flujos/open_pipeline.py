@@ -51,6 +51,8 @@ def run_open_pipeline(
             "name": model.name,
             "revision": model.metadata.get("revision"),
             "source_sha256": model.metadata.get("source_sha256"),
+            "parameter_quality": model.metadata.get("parameter_quality", "provided"),
+            "line_parameter_assumption": model.metadata.get("line_parameter_assumption"),
             "counts": {
                 "buses": len(model.buses),
                 "lines": len(model.lines),

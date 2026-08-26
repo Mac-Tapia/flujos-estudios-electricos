@@ -30,6 +30,8 @@ type SolverSummary = {
   max_loading_percent: number | null;
   lowest_voltage_buses: Array<{ bus_id: string; voltage_pu: number; angle_deg: number }>;
   highest_loaded_lines: Array<{ line_id: string; loading_percent: number }>;
+  thermal_ratings_verified?: boolean;
+  thermal_note?: string | null;
 };
 
 type TechnicalSummary = {
@@ -42,11 +44,14 @@ type TechnicalSummary = {
 const STUDIES = [
   ["power_flow", "Flujo de potencia", true],
   ["pinn_screening", "Evaluación PINN/GNN (preparación de datos)", true],
+  ["recloser_siting", "Ubicación de reconectadores (preselección)", true],
+  ["voltage_regulator_siting", "Ubicación de reguladores de tensión (preselección)", true],
+  ["load_transfer", "Transferencia de carga entre alimentadores", true],
   ["short_circuit", "Cortocircuito (pendiente)", false],
   ["voltage_stability", "Estabilidad de tensión (pendiente)", false],
   ["reliability", "Confiabilidad (pendiente)", false],
   ["protection", "Protecciones (pendiente)", false],
-  ["pide", "Planeamiento 20 años y PIDE", true],
+  ["pide", "Planeamiento 20 años y PIDE (lote JSON independiente)", true],
 ] as const;
 
 function ResultCard({ result }: { result: UploadResult }) {
@@ -146,7 +151,19 @@ export default function Home() {
   }, [result?.batchId, result?.status]);
 
   function toggleStudy(study: string) {
-    setStudies((current) => current.includes(study) ? current.filter((item) => item !== study) : [...current, study]);
+    setStudies((current) => {
+      if (current.includes(study)) return current.filter((item) => item !== study);
+      // PIDE usa un contrato JSON documental propio y el trabajador lo
+      // ejecuta como lote independiente. Evita una combinación que la API
+      // necesariamente rechazaría.
+      if (study === "pide") return ["pide"];
+      return [...current.filter((item) => item !== "pide"), study];
+    });
+  }
+
+  function validateStudySelection() {
+    if (!studies.length) throw new Error("Seleccione al menos un estudio.");
+    if (studies.includes("pide") && studies.length !== 1) throw new Error("PIDE debe ejecutarse como lote JSON independiente.");
   }
 
   function saveMap(updated: GeoJsonObject) {
@@ -166,6 +183,11 @@ export default function Home() {
     const next = Array.from(selected || []);
     setResult(null);
     setFiles(next);
+    const pideInput = next.length === 1 && next[0].name.toLowerCase().endsWith(".json");
+    setStudies((current) => {
+      if (pideInput || !current.includes("pide")) return current;
+      return ["power_flow", "pinn_screening"];
+    });
     const geojson = next.find((file) => file.name.toLowerCase().endsWith(".geojson"));
     if (!geojson) { setMapData(null); return; }
     try {
@@ -182,7 +204,7 @@ export default function Home() {
     setBusy(true);
     setResult(null);
     try {
-      if (!studies.length) throw new Error("Seleccione al menos un estudio.");
+      validateStudySelection();
       const data = new FormData();
       if (mode === "local") {
         if (!files.length) throw new Error("Seleccione uno o más archivos.");
@@ -208,7 +230,7 @@ export default function Home() {
     if (!result?.batchId || !["received", "completed", "completed_with_warnings", "failed"].includes(result.status || "")) return;
     setBusy(true);
     try {
-      if (!studies.length) throw new Error("Seleccione al menos un estudio.");
+      validateStudySelection();
       const data = new FormData();
       data.append("studies", JSON.stringify(studies));
       const response = await fetch(`http://127.0.0.1:8765/jobs/${result.batchId}/execute`, { method: "POST", body: data });
@@ -239,8 +261,9 @@ export default function Home() {
           <div className="study-row">
             <details className="study-picker">
               <summary>{studies.length ? `${studies.length} estudio(s) seleccionado(s)` : "Seleccionar estudios"}</summary>
-              <div>{STUDIES.map(([value, label, available]) => <label key={value}><input type="checkbox" disabled={!available} checked={studies.includes(value)} onChange={() => toggleStudy(value)} /> {label}</label>)}</div>
+              <div><button className="study-select-compatible" type="button" onClick={() => setStudies(["power_flow", "pinn_screening"])}>Seleccionar estudios compatibles</button>{STUDIES.map(([value, label, available]) => <label key={value}><input type="checkbox" disabled={!available} checked={studies.includes(value)} onChange={() => toggleStudy(value)} /> {label}</label>)}</div>
             </details>
+            {studies.includes("pide") && <small className="study-note">PIDE requiere únicamente su archivo JSON de entrada; se ejecuta separado de los estudios eléctricos.</small>}
             <input aria-label="Identificador del sistema" placeholder="Sistema (opcional)" value={systemId} onChange={(event) => { setSystemId(event.target.value); setResult(null); }} />
             <input aria-label="Revisión" placeholder="Revisión (opcional)" value={revision} onChange={(event) => { setRevision(event.target.value); setResult(null); }} />
           </div>
@@ -272,7 +295,7 @@ export default function Home() {
           <header><h3>{name}</h3><span>{solver.converged ? "Convergente" : "No convergente"}</span></header>
           <dl><div><dt>Tensión mínima</dt><dd>{solver.min_voltage_pu?.toFixed(4) ?? "—"} pu</dd></div><div><dt>Tensión máxima</dt><dd>{solver.max_voltage_pu?.toFixed(4) ?? "—"} pu</dd></div><div><dt>Cargabilidad máxima</dt><dd>{solver.max_loading_percent?.toFixed(2) ?? "—"} %</dd></div></dl>
           {solver.lowest_voltage_buses.length > 0 && <div className="result-table"><strong>Barras con menor tensión</strong><table><thead><tr><th>Barra</th><th>V (pu)</th><th>Ángulo</th></tr></thead><tbody>{solver.lowest_voltage_buses.slice(0, 5).map((bus) => <tr key={bus.bus_id}><td>{bus.bus_id}</td><td>{bus.voltage_pu.toFixed(4)}</td><td>{bus.angle_deg.toFixed(2)}°</td></tr>)}</tbody></table></div>}
-          {solver.highest_loaded_lines.length > 0 && <div className="result-table"><strong>Líneas más cargadas</strong><table><thead><tr><th>Línea</th><th>Carga</th></tr></thead><tbody>{solver.highest_loaded_lines.slice(0, 5).map((line) => <tr key={line.line_id}><td>{line.line_id}</td><td>{line.loading_percent.toFixed(2)} %</td></tr>)}</tbody></table></div>}
+          {solver.thermal_ratings_verified === false ? <p className="validation-note"><b>Evaluación térmica pendiente.</b> {solver.thermal_note}</p> : solver.highest_loaded_lines.length > 0 && <div className="result-table"><strong>Líneas más cargadas</strong><table><thead><tr><th>Línea</th><th>Carga</th></tr></thead><tbody>{solver.highest_loaded_lines.slice(0, 5).map((line) => <tr key={line.line_id}><td>{line.line_id}</td><td>{line.loading_percent.toFixed(2)} %</td></tr>)}</tbody></table></div>}
         </article>)}</div>
         <p className="validation-note"><b>{technical.validation.issue_count}</b> diferencias fuera de tolerancia. {technical.validation.note}</p>
       </section>}

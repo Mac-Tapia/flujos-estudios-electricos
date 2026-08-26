@@ -365,9 +365,12 @@ def _read_dgs_ascii(path: Path) -> dict[str, list[dict[str, Any]]]:
                 f"DGS {table}, línea {line_number}: {len(values)} valores para {len(headers)} columnas"
             )
         values.extend([""] * (len(headers) - len(values)))
-        tables[table].append(
-            {header: _clean(value.strip()) for header, value in zip(headers, values, strict=True)}
-        )
+        row = {header: _clean(value.strip()) for header, value in zip(headers, values, strict=True)}
+        # DGS estándar usa ID; se conserva FID como alias interno para admitir
+        # también exportaciones antiguas de PowerFactory sin romper el modelo.
+        if "ID" in row and "FID" not in row:
+            row["FID"] = row["ID"]
+        tables[table].append(row)
     if not tables:
         raise ConsolidationError(f"DGS sin secciones $$ utilizables: {path.name}")
     return tables

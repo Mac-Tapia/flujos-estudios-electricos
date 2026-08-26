@@ -237,6 +237,33 @@ def _execute(
             system_id=system_id or None,
             revision=revision or None,
         )
+        artifact_rows = [
+            {"name": "Modelo unificado JSON", "url": f"/jobs/{job_id}/artifacts/unified_model.json"},
+            {"name": "Resultados técnicos JSON", "url": f"/jobs/{job_id}/artifacts/study_result.json"},
+        ]
+        planning_studies = (selected_studies or set()) & {
+            "recloser_siting", "voltage_regulator_siting", "load_transfer"
+        }
+        if planning_studies:
+            from flujos.planning.open_screening import build_open_planning_screening
+
+            preview_path = job_dir / "network_preview.geojson"
+            result_path = job_dir / "study_result.json"
+            if not preview_path.is_file():
+                raise ValueError("Los estudios de ubicación requieren un modelo geográfico")
+            screening = build_open_planning_screening(
+                json.loads(preview_path.read_text(encoding="utf-8")),
+                json.loads(result_path.read_text(encoding="utf-8")),
+                planning_studies,
+            )
+            screening_path = job_dir / "planning_screening.json"
+            screening_path.write_text(
+                json.dumps(screening, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            artifact_rows.append({
+                "name": "Preselección geográfica de planeamiento",
+                "url": f"/jobs/{job_id}/artifacts/{screening_path.name}",
+            })
         _write_status(
             job_dir,
             status="completed" if summary["ok"] else "completed_with_warnings",
@@ -246,16 +273,7 @@ def _execute(
             else "Estudios terminados con diferencias de validación",
             finishedAt=_now(),
             summary=summary,
-            artifacts=[
-                {
-                    "name": "Modelo unificado JSON",
-                    "url": f"/jobs/{job_id}/artifacts/unified_model.json",
-                },
-                {
-                    "name": "Resultados técnicos JSON",
-                    "url": f"/jobs/{job_id}/artifacts/study_result.json",
-                },
-            ],
+            artifacts=artifact_rows,
         )
     except Exception as exc:  # el error completo se conserva para auditoría local
         (job_dir / "worker-error.log").write_text(traceback.format_exc(), encoding="utf-8")
@@ -517,6 +535,15 @@ def results_summary(job_id: str) -> dict[str, Any]:
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Resultados aún no disponibles")
     result = json.loads(path.read_text(encoding="utf-8"))
+    network = result.get("network", {})
+    # Compatibilidad con resultados creados antes de que la calidad del
+    # catálogo se incluyera en study_result.json.
+    if not network.get("parameter_quality"):
+        status_path = _job_dir(job_id) / "status.json"
+        status = json.loads(status_path.read_text(encoding="utf-8")) if status_path.is_file() else {}
+        catalog = next((item for item in status.get("validationLayers", []) if item.get("name") == "catalog"), {})
+        network = {**network, "parameter_quality": "estimated_without_equipment_catalog" if catalog.get("status") == "estimated" else "provided"}
+    thermal_ratings_verified = network.get("parameter_quality") != "estimated_without_equipment_catalog"
     solvers: dict[str, Any] = {}
     for name, solver in result.get("solvers", {}).items():
         buses = [
@@ -532,7 +559,7 @@ def results_summary(job_id: str) -> dict[str, Any]:
         ordered_buses = sorted(buses, key=lambda item: float(item["voltage_pu"]))
         ordered_lines = sorted(
             lines, key=lambda item: float(item["loading_percent"]), reverse=True
-        )
+        ) if thermal_ratings_verified else []
         solvers[name] = {
             "converged": bool(solver.get("converged")),
             "bus_count": len(buses),
@@ -549,10 +576,15 @@ def results_summary(job_id: str) -> dict[str, Any]:
             "lowest_voltage_buses": ordered_buses[:10],
             "highest_loaded_lines": ordered_lines[:10],
             "metadata": solver.get("metadata", {}),
+            "thermal_ratings_verified": thermal_ratings_verified,
+            "thermal_note": None if thermal_ratings_verified else (
+                "Cargabilidad térmica no evaluada: faltan las ampacidades del catálogo CYME. "
+                "Los parámetros eléctricos e intensidades son de cribado, no límites operativos."
+            ),
         }
     validation = result.get("cross_validation", {})
     return {
-        "network": result.get("network", {}),
+        "network": network,
         "solvers": solvers,
         "validation": {
             "ok": bool(validation.get("ok")),

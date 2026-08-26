@@ -96,6 +96,7 @@ def test_runs_complete_open_pipeline(tmp_path: Path) -> None:
     assert result["cross_validation"]["ok"] is True
     assert result["production_ready"] is True
     assert result["pinn_inputs"]["bus_order"] == ["B1", "B2"]
+    assert result["network"]["parameter_quality"] == "provided"
 
 
 def test_runs_open_pipeline_with_transformer(tmp_path: Path) -> None:
